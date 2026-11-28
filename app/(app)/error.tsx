@@ -34,7 +34,7 @@ export default function AppError({
       <div className="flex items-center gap-2">
         <Button onClick={() => unstable_retry()}>Tentar novamente</Button>
         <Button variant="outline" asChild>
-          <Link href="/">Ir para o Workspace</Link>
+          <Link href="/">Ir para os Painéis</Link>
         </Button>
       </div>
     </div>

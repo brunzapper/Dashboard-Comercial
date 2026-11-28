@@ -64,6 +64,7 @@ import { mergeGoalMetrics } from "@/lib/metas/metrics";
 import { withRpcTtlCache } from "@/lib/widgets/rpc-cache";
 import { withRpcMemo } from "@/lib/widgets/rpc-memo";
 import { hashToken, isTokenShaped } from "@/lib/snapshots/token";
+import { isSnapshotExpired } from "@/lib/snapshots/expiry";
 import {
   SNAPSHOT_LIST_COLS,
   type SnapshotConfig,
@@ -168,12 +169,6 @@ function str(v: string | string[] | undefined): string {
   return Array.isArray(v) ? (v[0] ?? "") : (v ?? "");
 }
 
-// TTL do link (0097): passado ⇒ expirado. Helper de módulo (não corpo do
-// render) para ler o relógio sem violar a regra de pureza dos componentes.
-function isSnapshotExpired(expiresAt: string | null): boolean {
-  return Boolean(expiresAt) && new Date(expiresAt as string).getTime() <= Date.now();
-}
-
 export default async function SnapshotPage({
   params,
   searchParams,
@@ -246,7 +241,7 @@ export default async function SnapshotPage({
   // snapshot.spec.ts e decisão de segurança do 404 uniforme).
   return (
     <Suspense fallback={<SnapshotSkeleton />}>
-      <SnapshotContent service={service} snap={snap} cfg={cfg} sp={sp} orgId={orgId} />
+      <SnapshotContent service={service} snap={snap} cfg={cfg} sp={sp} orgId={orgId} token={token} />
     </Suspense>
   );
 }
@@ -286,12 +281,15 @@ async function SnapshotContent({
   cfg,
   sp,
   orgId,
+  token,
 }: {
   service: ReturnType<typeof createServiceClient>;
   snap: SnapshotRow;
   cfg: SnapshotConfig;
   sp: Record<string, string | string[] | undefined>;
   orgId: string | null;
+  // Só para montar o endereço das imagens enviadas (/s/<token>/img).
+  token: string;
 }) {
   // Espaço de grid v2: config congelado ANTES da grade fina é convertido em
   // memória (o refresh já congela normalizado; backfill não alcança jsonb
@@ -1118,6 +1116,7 @@ async function SnapshotContent({
     <SourcesProvider sources={sources}>
       <SourceLabelsProvider labels={sourceLabels}>
         <SnapshotClient
+          imageBase={`/s/${token}/img`}
           orgStyleKey={orgStyleKey}
           snapshotName={snap.name}
           dashboardName={cfg.dashboard.name}

@@ -32,10 +32,10 @@ export default async function TarefasPage() {
     session.roles.includes("admin") || session.roles.includes("gestor");
 
   const supabase = await createClient();
-  const [{ data: tasksData }, { data: respData }] = await Promise.all([
+  const [{ data: tasksData, count: tasksCount }, { data: respData }] = await Promise.all([
     supabase
       .from("tasks")
-      .select(TASK_COLS_WITH_RECORD)
+      .select(TASK_COLS_WITH_RECORD, { count: "exact" })
       // Subtarefas vivem no feed da tarefa pai, não na lista/quadro.
       .is("parent_task_id", null)
       .order("completed_at", { ascending: true, nullsFirst: true })
@@ -71,6 +71,7 @@ export default async function TarefasPage() {
       </div>
       <TarefasClient
         tasks={tasks}
+        totalCount={tasksCount ?? tasks.length}
         responsibles={responsibles}
         canFilterResponsible={viewAll}
         taskCtx={{

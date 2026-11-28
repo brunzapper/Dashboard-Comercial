@@ -52,7 +52,7 @@ describe("breadcrumbsFor", () => {
   });
 
   it("Registros e sub-rotas", () => {
-    expect(labels("/registros")).toEqual(["Dados"]);
+    expect(labels("/registros")).toEqual(["Dados", "Registros"]);
     expect(labels("/registros/bases")).toEqual(["Dados", "Bases"]);
     expect(labels("/registros/bases/deals", "Negócios")).toEqual([
       "Dados",

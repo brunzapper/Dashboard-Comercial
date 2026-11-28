@@ -170,6 +170,24 @@ function SortHead({
   );
 }
 
+// v1.x (28/11/2026): colunas de ancoragem — o nome (esquerda, depois da caixa de
+// seleção) e a ação "Editar" (direita) ficam FIXOS ao rolar na horizontal. A
+// tabela chega a dezenas de colunas e, sem isso, a linha perdia o contexto e o
+// botão de edição ficava a muitas telas de distância.
+const STICKY_TITLE = (canBulk: boolean) =>
+  ({
+    position: "sticky",
+    left: canBulk ? 32 : 0,
+    zIndex: 2,
+    background: "var(--background)",
+  }) as const;
+const STICKY_ACTION = {
+  position: "sticky",
+  right: 0,
+  zIndex: 2,
+  background: "var(--background)",
+} as const;
+
 export function RecordsTable({
   source,
   sourceLabel,
@@ -343,7 +361,7 @@ export function RecordsTable({
         <TableHeader>
           <TableRow>
             {canBulk ? (
-              <TableHead className="w-8">
+              <TableHead className="w-8" style={STICKY_TITLE(false)}>
                 <Checkbox
                   checked={bulk.allState}
                   onCheckedChange={(v) => bulk.toggleAll(v === true)}
@@ -356,7 +374,7 @@ export function RecordsTable({
               label={coreRefLabel("title", coreDefs)}
               sort={sort}
               sortable
-              style={widthStyle("title")}
+              style={{ ...widthStyle("title"), ...STICKY_TITLE(canBulk) }}
               onResize={(w) => setWidth("title", w)}
             />
             {coreColumns.map((ref) => (
@@ -393,7 +411,9 @@ export function RecordsTable({
                 onResize={(w) => setWidth(`custom:${key}`, w)}
               />
             ))}
-            <TableHead className="text-right">Editar</TableHead>
+            <TableHead className="text-right" style={STICKY_ACTION}>
+              Editar
+            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -410,7 +430,7 @@ export function RecordsTable({
               }}
             >
               {canBulk ? (
-                <TableCell className="w-8">
+                <TableCell className="w-8" style={STICKY_TITLE(false)}>
                   <Checkbox
                     checked={selected.has(r.id)}
                     onCheckedChange={() => toggleSelect(r.id)}
@@ -419,13 +439,23 @@ export function RecordsTable({
                 </TableCell>
               ) : null}
               <TableCell
-                style={widthStyle("title")}
+                style={{ ...widthStyle("title"), ...STICKY_TITLE(canBulk) }}
                 className={cn(
                   !widths["title"] && "max-w-[220px]",
                   "truncate font-medium"
                 )}
               >
-                {r.title ?? "—"}
+                {/* 28/11/2026: o NOME abre o detalhe com um clique (antes só o
+                    duplo-clique na linha ou o lápis, no fim de uma tabela de
+                    dezenas de colunas). */}
+                <button
+                  type="button"
+                  onClick={() => openDetail(r)}
+                  title="Abrir detalhe do registro"
+                  className="hover:text-brand max-w-full truncate text-left underline-offset-2 hover:underline"
+                >
+                  {r.title ?? "—"}
+                </button>
               </TableCell>
               {coreColumns.map((ref) => (
                 <TableCell
@@ -470,7 +500,7 @@ export function RecordsTable({
                   {orphanValue(r, key)}
                 </TableCell>
               ))}
-              <TableCell className="text-right">
+              <TableCell className="text-right" style={STICKY_ACTION}>
                 <Button
                   variant="ghost"
                   size="icon"

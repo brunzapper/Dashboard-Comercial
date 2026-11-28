@@ -83,7 +83,7 @@ const ROUTE_LABELS: [prefix: string, label: string][] = [
 /** Rótulo do destino; rota desconhecida cai em "Voltar". */
 export function routeLabel(route: string): string {
   const path = route.split("?")[0];
-  if (path === "/") return "Workspace";
+  if (path === "/") return "Painéis";
   for (const [prefix, label] of ROUTE_LABELS) {
     if (path === prefix || path.startsWith(`${prefix}/`)) return label;
   }

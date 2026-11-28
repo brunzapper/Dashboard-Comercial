@@ -1046,7 +1046,7 @@ export const WidgetCard = memo(function WidgetCard({
   // v2.20: apresentando (ou em tela cheia) o ⋮ não aparece.
   const menu =
     !chrome.hideWidgetMenus && (canEdit || showExportItems) ? (
-      <DropdownMenu>
+      <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon" aria-label="Opções do widget">
             <MoreVertical className="size-4" />
@@ -1547,7 +1547,7 @@ export const WidgetCard = memo(function WidgetCard({
         ) : null}
         <div ref={contentRef} className="min-h-0 flex-1">
           {isFilter ? (
-            <div className="flex h-full items-center p-1">
+            <div className="flex h-full flex-col justify-center gap-1 p-1">
               <PeriodControls
                 keys={{
                   preset: `pf_${widget.id}`,
@@ -1556,6 +1556,11 @@ export const WidgetCard = memo(function WidgetCard({
                 }}
                 defaults={{ preset: widget.settings?.defaultPreset ?? "" }}
               />
+              {/* v1.x (28/11/2026): deixa explícito que este controle ganha da
+                  barra de período do painel nos widgets que ele controla. */}
+              <p className="text-muted-foreground text-micro px-1 leading-tight">
+                Vale no lugar da barra de período nos widgets controlados.
+              </p>
             </div>
           ) : isFieldFilter ? (
             <FieldFilterControls

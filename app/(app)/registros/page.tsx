@@ -111,6 +111,7 @@ import { RecordsAiInsertSheet } from "@/components/registros/ai-insert-sheet";
 import { RecordsAiUpdateSheet } from "@/components/registros/ai-update-sheet";
 import { RecordsTable } from "@/components/registros/records-table";
 import { Button } from "@/components/ui/button";
+import { ManageMenu } from "@/components/registros/manage-menu";
 import { BackLink } from "@/components/ui/back-link";
 
 // Rede de segurança p/ as Server Actions desta página. 300 cobre o turno da
@@ -474,7 +475,7 @@ export default async function RegistrosPage({
       {/* Caminho de volta ao Workspace (12/09/2026): a seção tem navegação
           própria de pastas/bases e nenhuma saída além da barra lateral, que
           pode estar oculta. */}
-      <BackLink fallback="/" fallbackLabel="Workspace" className="-ml-2 self-start" />
+      <BackLink fallback="/" fallbackLabel="Painéis" className="-ml-2 self-start" />
       {/* sem pr-8 desde 10/10/2026: o sino mora na barra de local. */}
       <div className="flex items-start justify-between gap-4">
         <div>
@@ -531,39 +532,27 @@ export default async function RegistrosPage({
               <Link href="/registros/importar">Importar CSV</Link>
             </Button>
           ) : null}
-          {canSeeBases ? (
-            <Button asChild variant="outline">
-              <Link href="/registros/bases">Bases</Link>
-            </Button>
-          ) : null}
-          {/* 0156: esquema da Base em tela (campos, qualidade, origem). */}
-          {canSeeBases && fonte ? (
-            <Button asChild variant="outline">
-              <Link href={`/registros/bases/${fonte}`}>Campos desta Base</Link>
-            </Button>
-          ) : null}
-          {canSeeBases && isAdmin ? (
-            <Button asChild variant="outline">
-              <Link href="/registros/bases/sync">Novas bases de Sync</Link>
-            </Button>
-          ) : null}
-          {canSeeManualBase ? (
-            <Button asChild variant="outline">
-              <Link href="/registros/base-manual">Base manual</Link>
-            </Button>
-          ) : null}
-          {canSeeLog ? (
-            <Button asChild variant="outline">
-              <Link href="/registros/log">Log</Link>
-            </Button>
-          ) : null}
-          {/* Lixeira (0121): restauração/exclusão definitiva — só admin (o
-              mesmo gate das actions de lixeira). */}
-          {isAdmin ? (
-            <Button asChild variant="outline">
-              <Link href="/registros/lixeira">Lixeira</Link>
-            </Button>
-          ) : null}
+          {/* 28/11/2026: administração rara agrupada em "Gerenciar" (era uma
+              fileira de 6 botões iguais). Cada item segue o MESMO gate de antes. */}
+          <ManageMenu
+            items={[
+              ...(canSeeBases ? [{ href: "/registros/bases", label: "Bases" }] : []),
+              // 0156: esquema da Base em tela (campos, qualidade, origem).
+              ...(canSeeBases && fonte
+                ? [{ href: `/registros/bases/${fonte}`, label: "Campos desta Base" }]
+                : []),
+              ...(canSeeBases && isAdmin
+                ? [{ href: "/registros/bases/sync", label: "Novas bases de Sync" }]
+                : []),
+              ...(canSeeManualBase
+                ? [{ href: "/registros/base-manual", label: "Base manual" }]
+                : []),
+              ...(canSeeLog ? [{ href: "/registros/log", label: "Log" }] : []),
+              // Lixeira (0121): restauração/exclusão definitiva — só admin (o
+              // mesmo gate das actions de lixeira).
+              ...(isAdmin ? [{ href: "/registros/lixeira", label: "Lixeira" }] : []),
+            ]}
+          />
         </div>
       </div>
 

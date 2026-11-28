@@ -117,6 +117,10 @@ function validateLastView(
   return view;
 }
 
+// Acima desta quantidade de painéis o Workspace abre em Lista quando ninguém
+// escolheu o formato (H1, auditoria 28/11/2026).
+const HUB_LIST_DEFAULT_THRESHOLD = 12;
+
 export default async function HomePage({
   searchParams,
 }: {
@@ -250,6 +254,16 @@ export default async function HomePage({
 
   // Preferências de INTERFACE (0141): padrão do app → org (com trava) → usuário.
   const prefs = resolveUiPrefs(userUiPrefs(settings), org?.uiPrefs);
+  // H1 (auditoria 28/11/2026): com muitos painéis a grade de prévias é lenta e
+  // pouco informativa — se NINGUÉM escolheu o formato (nem o usuário, nem a org),
+  // abre em Lista. Escolha explícita sempre vence.
+  const layoutChosen =
+    userUiPrefs(settings).hubLayout !== undefined ||
+    org?.uiPrefs?.values?.hubLayout !== undefined;
+  const hubInitialLayout =
+    !layoutChosen && dashboards.length > HUB_LIST_DEFAULT_THRESHOLD
+      ? "list"
+      : prefs.values.hubLayout;
   const lockedKeys = [...prefs.locked];
   const pins = userSidebarPins(settings);
 
@@ -325,7 +339,7 @@ export default async function HomePage({
             showAccess: "hubShowAccess",
           }}
           initial={{
-            layout: prefs.values.hubLayout,
+            layout: hubInitialLayout,
             sort: prefs.values.hubSort,
             columns: prefs.values.hubColumns,
             cardHeight: prefs.values.hubCardHeight,

@@ -42,6 +42,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
+import { Combobox } from "@/components/ui/combobox";
 import { cn } from "@/lib/utils";
 import type { OperandRef } from "@/lib/records/date-operands";
 import type { Formula } from "@/lib/records/formulas";
@@ -145,8 +146,28 @@ export function NoteWidget({
   const [cursor, setCursor] = useState(0);
   const [suggestIndex, setSuggestIndex] = useState(0);
   const [linkOpen, setLinkOpen] = useState(false);
+  // U9 (auditoria 28/11/2026): "Cálculo" abre um SELETOR de métrica/campo e
+  // insere a expressão pronta — antes só inseria `{=|}` e era preciso saber
+  // digitar `[` para descobrir os nomes.
+  const [calcOpen, setCalcOpen] = useState(false);
+  const calcOptions = useMemo(
+    () =>
+      editorRefs.map((r) => ({ value: r.ref, label: r.label, group: r.group })),
+    [editorRefs]
+  );
   const [linkTarget, setLinkTarget] = useState<WidgetLinkTarget | undefined>();
   const taRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // 28/11/2026 (U9): Esc/Cancelar descartava o rascunho sem perguntar (perdi o
+  // texto digitado). Com alterações, pede confirmação.
+  const cancelEditing = () => {
+    if (
+      draft !== text &&
+      !window.confirm("Descartar as alterações desta nota?")
+    )
+      return;
+    setEditing(false);
+  };
 
   const startEditing = () => {
     if (!editMode || !canEdit || editing) return;
@@ -331,7 +352,7 @@ export function NoteWidget({
             }}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
-                setEditing(false);
+                cancelEditing();
                 return;
               }
               if (suggestions.length === 0) return;
@@ -351,8 +372,11 @@ export function NoteWidget({
             className="h-full min-h-0 resize-none border-0 bg-transparent font-[inherit] text-[length:inherit] text-inherit shadow-none focus-visible:ring-0"
             aria-label="Texto da nota"
           />
-          {suggestions.length > 0 ? (
-            <div className="bg-popover text-popover-foreground absolute top-full left-0 z-30 mt-1 w-full rounded-md border p-1 shadow-md">
+        </div>
+        {/* U9: a lista ocupa espaço PRÓPRIO dentro do card (antes era
+            absoluta e saía cortada na borda de baixo, ~55 px). */}
+        {suggestions.length > 0 ? (
+            <div className="bg-popover text-popover-foreground max-h-40 shrink-0 overflow-y-auto rounded-md border p-1 shadow-md">
               {suggestions.map((r, i) => (
                 <button
                   key={r.ref}
@@ -378,23 +402,58 @@ export function NoteWidget({
               ))}
             </div>
           ) : null}
-        </div>
         {error ? (
           <p className="text-destructive flex items-center gap-1 text-xs">
             <CircleAlert className="size-3.5 shrink-0" /> {error}
           </p>
         ) : null}
         <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 px-2 text-xs"
-            title="Inserir cálculo {=…}"
-            onClick={() => insertAtCursor("{=  }", 3)}
-          >
-            <SquareSigma className="size-3.5" /> Cálculo
-          </Button>
+          <Popover open={calcOpen} onOpenChange={setCalcOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                title="Inserir um cálculo {=…} com uma métrica ou campo"
+              >
+                <SquareSigma className="size-3.5" /> Cálculo
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="flex w-80 flex-col gap-2 p-3" align="start">
+              <p className="text-sm font-medium">Inserir cálculo</p>
+              <p className="text-muted-foreground text-xs">
+                Escolha o que mostrar. Dá para combinar depois, como em{" "}
+                <code>{"{= [A] / [B] }"}</code>. O valor respeita as bases e o
+                período do painel.
+              </p>
+              <Combobox
+                aria-label="Métrica ou campo do cálculo"
+                options={calcOptions}
+                value=""
+                placeholder="Escolher métrica ou campo…"
+                searchPlaceholder="Buscar por nome…"
+                onValueChange={(ref) => {
+                  const r = editorRefs.find((x) => x.ref === ref);
+                  if (!r) return;
+                  setCalcOpen(false);
+                  insertAtCursor(`{= [${r.label}] }`);
+                }}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 self-start px-2 text-xs"
+                onClick={() => {
+                  setCalcOpen(false);
+                  insertAtCursor("{=  }", 3);
+                }}
+              >
+                Escrever a fórmula à mão
+              </Button>
+            </PopoverContent>
+          </Popover>
           <Popover open={formatOpen} onOpenChange={setFormatOpen}>
             <PopoverTrigger asChild>
               <Button
@@ -454,12 +513,18 @@ export function NoteWidget({
             </PopoverContent>
           </Popover>
           <div className="flex-1" />
+          {/* U13: o que pede Salvar avisa quando há alteração pendente. */}
+          {draft !== text ? (
+            <span className="text-muted-foreground text-2xs" role="status">
+              Não salvo
+            </span>
+          ) : null}
           <Button
             type="button"
             variant="ghost"
             size="sm"
             className="h-7 px-2 text-xs"
-            onClick={() => setEditing(false)}
+            onClick={cancelEditing}
             disabled={saving}
           >
             <X className="size-3.5" /> Cancelar

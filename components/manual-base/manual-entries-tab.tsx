@@ -140,6 +140,7 @@ export function ManualEntriesTab({
   const [newCoords, setNewCoords] = useState<ManualCoords>(EMPTY_MANUAL_COORDS);
   const [addOpen, setAddOpen] = useState(false);
   const [confirmRow, setConfirmRow] = useState<ManualGridRow | null>(null);
+  const [byMetric, setByMetric] = useState(false);
 
   // As divisões das COLUNAS em tela: a linha da grade é uma coordenada só,
   // compartilhada por todas as métricas, então vale a UNIÃO das declaradas.
@@ -294,6 +295,47 @@ export function ManualEntriesTab({
     columns.length +
     (canEdit ? 1 : 0);
 
+  // Célula editável de UM dado num período — compartilhada pelas duas visões
+  // (períodos nas linhas × métricas nas linhas).
+  const renderCell = (
+    row: ManualGridRow,
+    s: ManualSeries,
+    colIdx: number
+  ) => (
+    <>
+    {!cellAccepts(row, s.id) && !row.bySeries.has(s.id) ? (
+      <span
+        className="text-muted-foreground/60"
+        title={`${s.label} não é dividida por este recorte`}
+      >
+        —
+      </span>
+    ) : canEdit && !isTempId(s.id) ? (
+      <Input
+        // A chave carrega o valor: um eco do servidor (outra
+        // aba, a IA) re-semeia o input não-controlado.
+        key={`${row.key}:${s.id}:${cellValue(row, s.id)}`}
+        type="number"
+        step="any"
+        inputMode="decimal"
+        className="ml-auto h-8 w-28 text-right"
+        defaultValue={cellValue(row, s.id)}
+        autoFocus={focusRowKey === row.key && colIdx === 0}
+        aria-label={`${s.label} — ${manualPeriodLabel(row.periodStart, row.periodEnd)}`}
+        onBlur={(ev) => {
+          if (ev.target.value === cellValue(row, s.id)) return;
+          store.setCell(row, s.id, ev.target.value);
+        }}
+        onKeyDown={(ev) => {
+          if (ev.key === "Enter") ev.currentTarget.blur();
+        }}
+      />
+    ) : (
+      <span>{cellValue(row, s.id) || "—"}</span>
+    )}
+    </>
+  );
+
   return (
     <div className="flex flex-col gap-3">
       {assistant}
@@ -346,6 +388,18 @@ export function ManualEntriesTab({
           onClick={() => setAllMonths((v) => !v)}
         >
           Todos os meses
+        </Button>
+        {/* BM1 (auditoria 28/11/2026): com muitas métricas, ler "uma linha
+            por métrica" é mais fácil que 20 colunas lado a lado. */}
+        <Button
+          type="button"
+          variant={byMetric ? "secondary" : "outline"}
+          size="sm"
+          aria-pressed={byMetric}
+          onClick={() => setByMetric((v) => !v)}
+          title="Troca linhas e colunas da grade"
+        >
+          Uma linha por métrica
         </Button>
 
         {canEdit ? (
@@ -443,11 +497,65 @@ export function ManualEntriesTab({
         </div>
       ) : null}
 
+      {byMetric ? (
+        <div className="overflow-x-auto rounded-md border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="bg-background sticky left-0 z-10">
+                  {MANUAL_TERMS.metric}
+                </TableHead>
+                {visibleRows.map((row) => (
+                  <TableHead key={row.key} className="text-right whitespace-nowrap">
+                    {manualPeriodLabel(row.periodStart, row.periodEnd)}
+                    {Object.keys(row.coords).length > 0 ? (
+                      <span className="text-muted-foreground block text-xs font-normal">
+                        {Object.keys(row.coords)
+                          .map((k) => memberText(k, coordMember(row.coords, k)))
+                          .join(" · ")}
+                      </span>
+                    ) : null}
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {visibleRows.length === 0 ? (
+                <TableRow>
+                  <TableCell
+                    colSpan={1 + visibleRows.length}
+                    className="text-muted-foreground py-6 text-center"
+                  >
+                    {allMonths
+                      ? "Nenhum lançamento ainda."
+                      : `Nada lançado em ${monthLabel(month)}.`}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                columns.map((s, colIdx) => (
+                  <TableRow key={s.id}>
+                    <TableCell className="bg-background sticky left-0 z-10 font-medium whitespace-nowrap">
+                      {s.label}
+                    </TableCell>
+                    {visibleRows.map((row) => (
+                      <TableCell key={row.key} className="text-right">
+                        {renderCell(row, s, colIdx)}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      ) : (
       <div className="overflow-x-auto rounded-md border">
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Período</TableHead>
+              {/* BM1: com ~20 métricas lado a lado, a coluna do período fica
+                  FIXA — a rolagem horizontal nunca perde a linha de vista. */}
+              <TableHead className="bg-background sticky left-0 z-10">Período</TableHead>
               {showRecorte ? <TableHead>Recorte</TableHead> : null}
               {attribution.operation ? <TableHead>Operação</TableHead> : null}
               {attribution.responsible ? <TableHead>Responsável</TableHead> : null}
@@ -475,7 +583,7 @@ export function ManualEntriesTab({
               const declared = Object.keys(row.coords);
               return (
                 <TableRow key={row.key}>
-                  <TableCell className="whitespace-nowrap">
+                  <TableCell className="bg-background sticky left-0 z-10 whitespace-nowrap">
                     <div className="flex flex-col gap-0.5">
                       <span>{manualPeriodLabel(row.periodStart, row.periodEnd)}</span>
                       {badge ? (
@@ -507,36 +615,7 @@ export function ManualEntriesTab({
                   ) : null}
                   {columns.map((s, colIdx) => (
                     <TableCell key={s.id} className="text-right">
-                      {!cellAccepts(row, s.id) && !row.bySeries.has(s.id) ? (
-                        <span
-                          className="text-muted-foreground/60"
-                          title={`${s.label} não é dividida por este recorte`}
-                        >
-                          —
-                        </span>
-                      ) : canEdit && !isTempId(s.id) ? (
-                        <Input
-                          // A chave carrega o valor: um eco do servidor (outra
-                          // aba, a IA) re-semeia o input não-controlado.
-                          key={`${row.key}:${s.id}:${cellValue(row, s.id)}`}
-                          type="number"
-                          step="any"
-                          inputMode="decimal"
-                          className="ml-auto h-8 w-28 text-right"
-                          defaultValue={cellValue(row, s.id)}
-                          autoFocus={focusRowKey === row.key && colIdx === 0}
-                          aria-label={`${s.label} — ${manualPeriodLabel(row.periodStart, row.periodEnd)}`}
-                          onBlur={(ev) => {
-                            if (ev.target.value === cellValue(row, s.id)) return;
-                            store.setCell(row, s.id, ev.target.value);
-                          }}
-                          onKeyDown={(ev) => {
-                            if (ev.key === "Enter") ev.currentTarget.blur();
-                          }}
-                        />
-                      ) : (
-                        <span>{cellValue(row, s.id) || "—"}</span>
-                      )}
+                      {renderCell(row, s, colIdx)}
                     </TableCell>
                   ))}
                   {canEdit ? (
@@ -592,6 +671,7 @@ export function ManualEntriesTab({
           </TableBody>
         </Table>
       </div>
+      )}
 
       <ConfirmDialog
         open={confirmRow != null}

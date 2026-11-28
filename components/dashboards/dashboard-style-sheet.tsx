@@ -65,12 +65,15 @@ export function DashboardStyleSheet({
   dashboardId,
   settings,
   orgStyleKey,
+  onOpenFineTuning,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   dashboardId: string;
   settings: DashboardSettings;
   orgStyleKey?: string | null;
+  /** U12: atalho p/ o painel "Fundo, data e fonte" (ajustes finos). */
+  onOpenFineTuning?: () => void;
 }) {
   const current = normalizeDashboardStyleSetting(settings.style);
   const orgKey: DashboardStyleKey = isDashboardStyleKey(orgStyleKey)
@@ -126,6 +129,26 @@ export function DashboardStyleSheet({
     )
   );
   const [pending, startTransition] = useTransition();
+
+  // U13 (auditoria 28/11/2026): painel com "Salvar" diz quando há alteração
+  // pendente e pergunta antes de descartar ao fechar.
+  const snapshot = JSON.stringify([
+    choice, accent, fontDisplay, fontBody, fit, transition, slideKicker,
+    slideFooter, slideDate, slideNumber, slideDateFixed, page, surface, ink,
+    [...hiddenTabs].sort(), tabBg, tabText,
+  ]);
+  const [initialSnapshot] = useState(snapshot);
+  const dirty = snapshot !== initialSnapshot;
+  const requestOpenChange = (next: boolean) => {
+    if (
+      !next &&
+      dirty &&
+      !pending &&
+      !window.confirm("Descartar as alterações do estilo?")
+    )
+      return;
+    onOpenChange(next);
+  };
 
   const effectiveKey: DashboardStyleKey =
     choice === INHERIT || !isDashboardStyleKey(choice) ? orgKey : choice;
@@ -204,7 +227,7 @@ export function DashboardStyleSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={requestOpenChange}>
       <ResizableSheetContent
         storageKey="panel-w:dashboard-style"
         defaultWidth={420}
@@ -217,6 +240,19 @@ export function DashboardStyleSheet({
             tabelas e gráficos. Trocar de estilo não altera a configuração dos
             widgets: voltar ao Clássico devolve o visual de antes.
           </SheetDescription>
+          {onOpenFineTuning ? (
+            <Button
+              variant="link"
+              size="sm"
+              className="h-auto self-start p-0 text-xs"
+              onClick={() => {
+                onOpenChange(false);
+                onOpenFineTuning();
+              }}
+            >
+              Só quer mudar o fundo, o formato de data ou a fonte? Ajustes finos →
+            </Button>
+          ) : null}
         </SheetHeader>
         <div className="flex flex-col gap-4 px-4 pb-8">
           <div className="flex flex-col gap-2" role="radiogroup" aria-label="Estilo">
@@ -474,9 +510,14 @@ export function DashboardStyleSheet({
             ) : null}
           </div>
 
-          <Button onClick={save} disabled={pending} className="self-start">
-            {pending ? "Salvando…" : "Salvar"}
-          </Button>
+          <div className="bg-background/95 sticky bottom-0 -mx-4 flex items-center gap-3 border-t px-4 py-3 backdrop-blur">
+            <Button onClick={save} disabled={pending || !dirty}>
+              {pending ? "Salvando…" : "Salvar"}
+            </Button>
+            <span className="text-muted-foreground text-xs" role="status">
+              {dirty ? "Alterações não salvas" : "Nada a salvar"}
+            </span>
+          </div>
         </div>
       </ResizableSheetContent>
     </Sheet>

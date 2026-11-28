@@ -141,11 +141,21 @@ import {
   useTransition,
 } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { compactLayout } from "@/lib/dashboards/compact-layout";
+import { nextWidgetLayer, widgetLayerZ } from "@/lib/widgets/layer";
+import { edgeVelocity } from "@/lib/dashboards/drag-autoscroll";
+import { alignGuides, type AlignGuides } from "@/lib/dashboards/align-guides";
+import { Button } from "@/components/ui/button";
 import {
+  AlignStartHorizontal,
+  ArrowDownToLine,
+  ArrowUpToLine,
   Check,
   ChevronRight,
   ClipboardPaste,
   Loader2,
+  MoreVertical,
   Pencil,
   Plus,
   Presentation,
@@ -184,6 +194,7 @@ import {
   createWidget,
   mergeWidgetPages,
   saveLayout,
+  saveWidgetLayer,
   saveShapeLine,
   updateDashboardSettings,
   type WidgetInput,
@@ -638,6 +649,9 @@ export function DashboardGrid({
   const [laserMenuAt, setLaserMenuAt] = useState<{
     x: number;
     y: number;
+    // O widget clicado tem o ⋮ "Opções do widget"? (calculado no clique — não
+    // se lê ref durante o render.)
+    hasOptions?: boolean;
   } | null>(null);
 
   // Dimensões dinâmicas: tamanho medido do conteúdo (unidades do grid), por
@@ -1041,6 +1055,23 @@ export function DashboardGrid({
   // canEdit); no espaço vazio, o menu "Inserir/Colar widget" (só canEdit; sem
   // edição o menu nativo segue valendo). A célula-alvo do colar vem da posição
   // do clique via a mesma fórmula do RGL; o x é preso ao canvas (0..cols-w).
+  // v2.13: widget sob o clique direito — o menu do apresentador também oferece
+  // as "Opções do widget" (Editar dados, Aparência, Copiar, Excluir…), que antes
+  // só existiam no ⋮ do cabeçalho.
+  const laserTargetRef = useRef<HTMLElement | null>(null);
+  function openWidgetOptions() {
+    const trigger = laserTargetRef.current?.querySelector<HTMLElement>(
+      'button[aria-label="Opções do widget"]'
+    );
+    if (!trigger) return;
+    // Radix abre o menu no pointerdown (não no click).
+    window.setTimeout(() => {
+      trigger.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false })
+      );
+    }, 0);
+  }
+
   function onCanvasContextMenu(e: React.MouseEvent) {
     if (drawMode || placing || laserMode) return; // c/ laser o overlay é o dono
     // Menus internos dos widgets (quick-table/charts em edição/aparência) já
@@ -1055,7 +1086,16 @@ export function DashboardGrid({
       e.preventDefault();
       setInsertOpen(false);
       setPasteAt(null);
-      setLaserMenuAt({ x: e.clientX, y: e.clientY });
+      laserTargetRef.current = t.closest<HTMLElement>(".react-grid-item");
+      setLaserMenuAt({
+        x: e.clientX,
+        y: e.clientY,
+        hasOptions: Boolean(
+          laserTargetRef.current?.querySelector(
+            'button[aria-label="Opções do widget"]'
+          )
+        ),
+      });
       return;
     }
     if (!canEdit) return;
@@ -1194,7 +1234,13 @@ export function DashboardGrid({
       const b = basePos(gridWidgets[i], i);
       patch[id] = { x: p.x, y: p.y, w: b.w, h: b.h };
     }
-    if (Object.keys(patch).length === 0) return;
+    persistPatch(patch);
+  }
+
+  // Aplica (otimista) + persiste um patch de posições. Único escritor de
+  // layout em lote: drop (commitDrop) e "Organizar" passam por aqui.
+  function persistPatch(patch: Record<string, GridPosition>) {
+    if (Object.keys(patch).length === 0) return false;
     applyLayoutPatch(patch);
     // Falha (RLS/rede) vira toast — antes era silenciosa e o layout "voltava"
     // no F5. Histórico só captura quando a gravação de fato aconteceu.
@@ -1212,6 +1258,57 @@ export function DashboardGrid({
       "Não foi possível salvar o layout"
     ).then((res) => {
       if (res?.ok) void history.captureNow();
+    });
+    return true;
+  }
+
+  // Camadas (8.3): otimista por widget até o refresh trazer settings.layer.
+  const [layerById, setLayerById] = useState<Record<string, number>>({});
+  const layerOf = (w: Widget): number => layerById[w.id] ?? w.settings?.layer ?? 0;
+  function changeLayer(widgetId: string, dir: "front" | "back") {
+    const target = gridWidgets.find((w) => w.id === widgetId);
+    if (!target) return;
+    const cur = layerOf(target);
+    const others = gridWidgets.filter((w) => w.id !== widgetId).map(layerOf);
+    const next = nextWidgetLayer(cur, others, dir);
+    if (next === cur) {
+      toast.message(
+        dir === "front" ? "Este widget já está na frente." : "Este widget já está atrás."
+      );
+      return;
+    }
+    setLayerById((prev) => ({ ...prev, [widgetId]: next }));
+    void notifyOnError(
+      saveWidgetLayer(widgetId, dashboardId, next),
+      "Não foi possível salvar a camada"
+    ).then((res) => {
+      if (!res?.ok) {
+        setLayerById((prev) => ({ ...prev, [widgetId]: cur }));
+        return;
+      }
+      void history.captureNow();
+    });
+  }
+  const laserWidgetId = (): string | null => {
+    const el = laserTargetRef.current;
+    if (!el) return null;
+    return gridWidgets.find((w) => widgetDomId(w.id) === el.id)?.id ?? null;
+  };
+
+  // "Organizar" (auditoria 28/11/2026, 8.3): compacta para cima SEM trocar
+  // colunas nem tamanhos — cada widget sobe até o primeiro espaço livre da sua
+  // coluna (gravidade), em ordem de leitura; sobreposições existentes se
+  // resolvem porque o 2º do par só entra onde não colide. Desfazer (↶) volta.
+  function organizeLayout() {
+    const patch = compactLayout(
+      gridWidgets.map((w, i) => ({ id: w.id, ...basePos(w, i) }))
+    );
+    if (!persistPatch(patch)) {
+      toast.message("Os widgets já estão organizados.");
+      return;
+    }
+    toast.success("Widgets organizados", {
+      description: "Use Desfazer (↶) para voltar ao layout anterior.",
     });
   }
 
@@ -1277,14 +1374,93 @@ export function DashboardGrid({
   // estado do grid (trocar a prop `layout` do RGL no meio do gesto faz os
   // widgets saltarem; ver v2.3).
   const connApiRef = useRef<ConnectorLayerApi | null>(null);
+  // Auto-rolagem no gesto (8.3): o rolador vertical é o <main data-app-main>,
+  // o horizontal é o container do grid (scrollRef). Depois de rolar, um
+  // mousemove sintético com a MESMA posição faz o react-draggable recalcular o
+  // item (senão ele só acompanha no próximo movimento real do mouse).
+  const autoScrollRef = useRef<(() => void) | null>(null);
+  function startAutoScroll() {
+    autoScrollRef.current?.();
+    let px = -1;
+    let py = -1;
+    let raf = 0;
+    const onMove = (e: MouseEvent) => {
+      if (!e.isTrusted) return;
+      px = e.clientX;
+      py = e.clientY;
+    };
+    const tick = () => {
+      if (px >= 0) {
+        const main = document.querySelector<HTMLElement>("main[data-app-main]");
+        const sc = scrollRef.current;
+        let moved = false;
+        if (main) {
+          const r = main.getBoundingClientRect();
+          const dy = edgeVelocity(py, r.top, r.bottom);
+          if (dy !== 0) {
+            const before = main.scrollTop;
+            main.scrollTop += dy;
+            moved ||= main.scrollTop !== before;
+          }
+        }
+        if (sc) {
+          const r = sc.getBoundingClientRect();
+          const dx = edgeVelocity(px, r.left, r.right);
+          if (dx !== 0) {
+            const before = sc.scrollLeft;
+            sc.scrollLeft += dx;
+            moved ||= sc.scrollLeft !== before;
+          }
+        }
+        if (moved) {
+          document.dispatchEvent(
+            new MouseEvent("mousemove", { clientX: px, clientY: py, bubbles: true })
+          );
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    window.addEventListener("mousemove", onMove);
+    raf = requestAnimationFrame(tick);
+    autoScrollRef.current = () => {
+      window.removeEventListener("mousemove", onMove);
+      cancelAnimationFrame(raf);
+      autoScrollRef.current = null;
+    };
+  }
+  useEffect(() => () => autoScrollRef.current?.(), []);
+
   function onDragStart() {
     interactingRef.current = true;
+    startAutoScroll();
   }
   function onResizeStart() {
     interactingRef.current = true;
+    startAutoScroll();
   }
-  function onLiveLayout(next: Layout) {
+  // Guias de alinhamento (8.3): só mudam o estado quando as guias mudam — o
+  // gesto não re-renderiza o grid a cada pixel.
+  const [guides, setGuides] = useState<AlignGuides | null>(null);
+  const guidesKeyRef = useRef("");
+  function onLiveLayout(
+    next: Layout,
+    _old?: LayoutItem | null,
+    item?: LayoutItem | null
+  ) {
     connApiRef.current?.setLive(next);
+    if (!item) return;
+    const g = alignGuides(
+      { i: item.i, x: item.x, y: item.y, w: item.w, h: item.h },
+      next.map((l) => ({ i: l.i, x: l.x, y: l.y, w: l.w, h: l.h }))
+    );
+    const key = `${g.xs.join(",")}|${g.ys.join(",")}`;
+    if (key === guidesKeyRef.current) return;
+    guidesKeyRef.current = key;
+    setGuides(g.xs.length > 0 || g.ys.length > 0 ? g : null);
+  }
+  function clearGuides() {
+    guidesKeyRef.current = "";
+    setGuides(null);
   }
   function onDragStop(
     next: Layout,
@@ -1292,6 +1468,8 @@ export function DashboardGrid({
     item: LayoutItem | null
   ) {
     interactingRef.current = false;
+    autoScrollRef.current?.();
+    clearGuides();
     connApiRef.current?.setLive(null);
     persist(next, item, "drag");
     flushPendingMeasures();
@@ -1302,6 +1480,8 @@ export function DashboardGrid({
     item: LayoutItem | null
   ) {
     interactingRef.current = false;
+    autoScrollRef.current?.();
+    clearGuides();
     connApiRef.current?.setLive(null);
     persist(next, item, "resize");
     flushPendingMeasures();
@@ -1374,7 +1554,9 @@ export function DashboardGrid({
       {onQuickCreate ? (
         <>
           <div className="relative" onMouseEnter={() => setInsertOpen(true)}>
-            <MenuBtn onClick={() => setInsertOpen((v) => !v)}>
+            {/* v2.13: o hover já abre o submenu — o clique só ABRE (antes
+                alternava e fechava o flyout recém-aberto, e a busca sumia). */}
+            <MenuBtn onClick={() => setInsertOpen(true)}>
               <Plus />
               <span className="flex-1">Inserir</span>
               <ChevronRight />
@@ -1383,7 +1565,10 @@ export function DashboardGrid({
               <InsertTypeMenu
                 // Flip para a esquerda quando o menu está colado na borda
                 // direita da viewport (o flyout estouraria a tela).
-                alignLeft={pasteAt.x > window.innerWidth - 400}
+                alignLeft={
+                  Math.min(pasteAt.x, window.innerWidth - 248) + 192 + 4 + 224 >
+                  window.innerWidth
+                }
                 onPick={insertAt}
                 onClose={() => setInsertOpen(false)}
               />
@@ -1419,6 +1604,17 @@ export function DashboardGrid({
         onClose={() => setLaserMenuAt(null)}
         className="w-56"
       >
+        {canEdit && laserMenuAt.hasOptions ? (
+          <MenuBtn
+            onClick={() => {
+              setLaserMenuAt(null);
+              openWidgetOptions();
+            }}
+          >
+            <MoreVertical />
+            <span className="flex-1">Opções do widget…</span>
+          </MenuBtn>
+        ) : null}
         <MenuBtn
           onClick={() => {
             setLaserMenuAt(null);
@@ -1430,6 +1626,30 @@ export function DashboardGrid({
             {laserMode ? "Desativar Ponteiro Laser" : "Ponteiro Laser"}
           </span>
         </MenuBtn>
+        {canEdit && editMode ? (
+          <>
+            <MenuBtn
+              onClick={() => {
+                const id = laserWidgetId();
+                setLaserMenuAt(null);
+                if (id) changeLayer(id, "front");
+              }}
+            >
+              <ArrowUpToLine />
+              <span className="flex-1">Trazer para frente</span>
+            </MenuBtn>
+            <MenuBtn
+              onClick={() => {
+                const id = laserWidgetId();
+                setLaserMenuAt(null);
+                if (id) changeLayer(id, "back");
+              }}
+            >
+              <ArrowDownToLine />
+              <span className="flex-1">Enviar para trás</span>
+            </MenuBtn>
+          </>
+        ) : null}
         {canEdit && onToggleEditMode ? (
           <MenuBtn
             onClick={() => {
@@ -1504,9 +1724,16 @@ export function DashboardGrid({
               hasCopy: !!readCopiedWidget(),
             });
           }}
-          className="text-muted-foreground rounded-lg border p-8 text-center text-sm"
+          className="text-muted-foreground flex flex-col items-center gap-1.5 rounded-lg border border-dashed p-10 text-center text-sm"
         >
-          Nenhum widget ainda. {canEdit ? "Adicione o primeiro." : ""}
+          <p className="text-foreground font-medium">Nenhum widget ainda.</p>
+          {canEdit ? (
+            <p>
+              Use <strong>Adicionar widget</strong> (canto superior direito) ou
+              clique com o <strong>botão direito</strong> aqui para inserir um
+              rápido (Nota, Card, Tabela Livre…).
+            </p>
+          ) : null}
         </div>
         {pasteMenu}
       </>
@@ -1526,6 +1753,20 @@ export function DashboardGrid({
             <Loader2 className="size-4 animate-spin" />
             Carregando…
           </div>
+        </div>
+      ) : null}
+      {editMode && canEdit && gridWidgets.length > 1 ? (
+        <div className="flex justify-end pb-1">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1 text-xs"
+            onClick={organizeLayout}
+            title="Sobe cada widget até o primeiro espaço livre da coluna dele, sem mudar tamanhos nem sobrepor"
+          >
+            <AlignStartHorizontal className="size-3.5" aria-hidden />
+            Organizar
+          </Button>
         </div>
       ) : null}
       {/* Container de rolagem: a largura do grid pode passar da tela → rolagem
@@ -1663,11 +1904,16 @@ export function DashboardGrid({
                     id={widgetDomId(w.id)}
                     className="pointer-events-auto cursor-auto"
                     style={
-                      enterRank
-                        ? ({
-                            "--ds-enter-delay": `${Math.min(8, enterRank.get(w.id) ?? 0) * 60}ms`,
-                          } as React.CSSProperties)
-                        : undefined
+                      {
+                        // Camada (8.3): z-index curto (1..7) — sobreposições
+                        // do canvas (z-20/30) seguem por cima.
+                        zIndex: widgetLayerZ(layerOf(w)),
+                        ...(enterRank
+                          ? {
+                              "--ds-enter-delay": `${Math.min(8, enterRank.get(w.id) ?? 0) * 60}ms`,
+                            }
+                          : {}),
+                      } as React.CSSProperties
                     }
                   >
                     {pagesOf && pagesOf.length > 1 ? (
@@ -1751,6 +1997,24 @@ export function DashboardGrid({
               });
               })()}
             </RGL>
+            {guides ? (
+              <div className="pointer-events-none absolute inset-0 z-20" aria-hidden>
+                {guides.xs.map((x) => (
+                  <div
+                    key={`gx-${x}`}
+                    className="bg-brand/70 absolute top-0 bottom-0 w-px"
+                    style={{ left: x * cellW + MX * (x + 1) }}
+                  />
+                ))}
+                {guides.ys.map((y) => (
+                  <div
+                    key={`gy-${y}`}
+                    className="bg-brand/70 absolute right-0 left-0 h-px"
+                    style={{ top: y * ROW_H + MY * (y + 1) }}
+                  />
+                ))}
+              </div>
+            ) : null}
             {drawMode && onDrawDone && onDrawCancel ? (
               <DrawToCreateOverlay
                 cellW={cellW}

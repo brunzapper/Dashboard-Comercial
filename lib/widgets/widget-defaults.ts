@@ -37,6 +37,8 @@ export interface WidgetSeed {
   settings: WidgetSettings;
 }
 
+// 28/11/2026 (auditoria de UX, U6): Nota, Card, Forma, Imagem e filtros nasciam
+// com ~650×340px (a Nota, um post-it, ocupava meia tela) — reduzidos.
 // Tamanho inicial por tipo (unidades FINAS do grid — os equivalentes dos
 // antigos 6×8/4×4/… no espaço base-120). Calculadora e demais "grandes"
 // preservam as convenções do insertAt antigo; os tipos "pequenos" (KPI,
@@ -49,20 +51,20 @@ export const DEFAULT_WIDGET_SIZE: Record<VisualType, { w: number; h: number }> =
     barra_horizontal: { w: 59, h: 31 },
     linha: { w: 59, h: 31 },
     pizza: { w: 59, h: 31 },
-    kpi: { w: 39, h: 15 },
+    kpi: { w: 35, h: 13 },
     funil: { w: 59, h: 31 },
-    filtro: { w: 59, h: 11 },
-    filtro_campo: { w: 59, h: 15 },
-    calculado: { w: 39, h: 15 },
+    filtro: { w: 43, h: 9 },
+    filtro_campo: { w: 43, h: 13 },
+    calculado: { w: 35, h: 13 },
     calculadora: { w: 39, h: 35 },
-    nota: { w: 59, h: 31 },
-    forma: { w: 39, h: 23 },
+    nota: { w: 39, h: 19 },
+    forma: { w: 29, h: 15 },
     // Rect mais largo que alto: lineFromRect (lines.ts) deriva a linha média
     // HORIZONTAL — um divisor recém-inserido nasce horizontal.
     linha_divisoria: { w: 59, h: 7 },
     kanban: { w: 59, h: 31 },
     agenda: { w: 59, h: 31 },
-    imagem: { w: 39, h: 23 },
+    imagem: { w: 29, h: 17 },
     // Árvore cresce para baixo: nasce alta.
     tree: { w: 59, h: 43 },
     // Grade de lançamentos: larga (uma coluna por dado) e de altura média.

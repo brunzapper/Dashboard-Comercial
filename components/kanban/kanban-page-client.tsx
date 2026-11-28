@@ -34,7 +34,13 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { CalendarDays, Download, List, SquareKanban } from "lucide-react";
+import {
+  CalendarDays,
+  Download,
+  List,
+  Settings2,
+  SquareKanban,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { BackLink } from "@/components/ui/back-link";
@@ -140,6 +146,10 @@ export function KanbanPageClient({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [view, setView] = useState<View>("kanban");
+  // K1 (auditoria 28/11/2026): modo, período e "Novo registro" ficam sempre à
+  // vista; Exportar/Colunas/Métricas/Automações/IA/Aparência moram em
+  // "Configurar quadro" (recolhido por padrão).
+  const [toolsOpen, setToolsOpen] = useState(false);
   const isTasks = kanban.mode === "tarefas";
   const isCustom = !isTasks && kanban.columnSource === "custom";
   const isWidget = Boolean(widgetCtx);
@@ -288,7 +298,7 @@ export function KanbanPageClient({
     <div className="flex h-full min-h-0 flex-col gap-4">
       {/* Saída do quadro: leva à tela anterior (a barra lateral pode estar
           oculta, e o kanban é aberto por link direto o tempo todo). */}
-      <BackLink fallback="/" fallbackLabel="Workspace" className="-ml-2 self-start" />
+      <BackLink fallback="/" fallbackLabel="Painéis" className="-ml-2 self-start" />
       {/* sem pr-8 desde 10/10/2026: o sino mora na barra de local. */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
@@ -368,6 +378,20 @@ export function KanbanPageClient({
             </>
           ) : null}
 
+          <Button
+            variant={toolsOpen ? "secondary" : "outline"}
+            size="sm"
+            className="h-8 gap-1"
+            aria-expanded={toolsOpen}
+            title="Exportar, colunas, métricas, automações e aparência"
+            onClick={() => setToolsOpen((v) => !v)}
+          >
+            <Settings2 className="size-4" />
+            Configurar quadro
+          </Button>
+
+          {toolsOpen ? (
+            <div className="bg-muted/30 order-last flex w-full flex-wrap items-center gap-2 rounded-md border p-2">
           <Button
             variant="outline"
             size="sm"
@@ -449,6 +473,8 @@ export function KanbanPageClient({
                 <BoardAppearancePopover boardId={boardId} settings={settings} />
               ) : null}
             </>
+          ) : null}
+            </div>
           ) : null}
 
           {isTasks && taskCtx ? (

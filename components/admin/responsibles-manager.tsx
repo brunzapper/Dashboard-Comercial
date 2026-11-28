@@ -157,10 +157,10 @@ export function ResponsiblesManager({
         <TableCell>
           {/* Unificar com…: esta linha vira apelido do escolhido (some
               dos dropdowns; widgets/filtros tratam o grupo como um).
-              "— próprio nome —" desfaz. */}
+              "Não agrupar" desfaz. */}
           <Combobox
             options={[
-              { value: "", label: "— próprio nome —" },
+              { value: "", label: "Não agrupar (usa o próprio nome)" },
               ...canonicalRows
                 .filter((o) => o.id !== r.id)
                 .map((o) => ({ value: o.id, label: o.display_name })),

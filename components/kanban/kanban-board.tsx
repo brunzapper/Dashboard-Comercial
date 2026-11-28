@@ -554,7 +554,10 @@ function CardView({
           "+comentário" (abre o feed com o composer focado). */}
       {canOpen ? (
         <div
-          className="mt-1 flex items-center gap-1 pl-1.5"
+          // K4 (auditoria 28/11/2026): as ações rápidas aparecem ao passar o
+          // mouse (ou com foco de teclado) — em repouso o card mostra só o
+          // conteúdo, sem ruído.
+          className="mt-1 flex items-center gap-1 pl-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
           draggable={false}
@@ -1346,8 +1349,8 @@ export function KanbanBoard({
                   />
                 ))}
                 {col.cards.length === 0 ? (
-                  <p className="text-muted-foreground p-2 text-center text-xs">
-                    Sem cards
+                  <p className="text-muted-foreground border-border-strong rounded-md border border-dashed p-3 text-center text-xs">
+                    Sem cards — arraste um card para cá
                   </p>
                 ) : null}
               </div>

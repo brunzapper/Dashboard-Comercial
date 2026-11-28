@@ -55,9 +55,16 @@ export function BackLink({
       size="sm"
       className={className ? `gap-1 ${className}` : "gap-1"}
     >
-      <Link href={target.href} aria-label={`Voltar para ${target.label}`}>
+      {/* v2.1 (28/11/2026): o rótulo é SEMPRE "Voltar" — com o nome da tela
+          anterior (que muda a cada caminho) o botão parecia apontar para o lugar
+          errado e duplicava a trilha de migalhas. O destino fica no tooltip. */}
+      <Link
+        href={target.href}
+        aria-label={`Voltar para ${target.label}`}
+        title={`Voltar para ${target.label}`}
+      >
         <ArrowLeft className="size-4" />
-        {target.label}
+        Voltar
       </Link>
     </Button>
   );

@@ -35,7 +35,19 @@ import {
 import { fieldAppliesToSource, rootSources, type SourceKey } from "@/lib/sources";
 import { loadSources } from "@/lib/config/sources";
 import { CORE_FIELDS } from "@/lib/widgets/fields";
-import { CamposTabs } from "@/components/campos/campos-tabs";
+import { CamposTabs, type TabKey } from "@/components/campos/campos-tabs";
+
+const CAMPOS_TAB_KEYS: TabKey[] = [
+  "campos",
+  "correspondencias",
+  "conexoes",
+  "moedas",
+  "reclassificacoes",
+];
+function parseCamposTab(v: string | string[] | undefined): TabKey | undefined {
+  const raw = Array.isArray(v) ? v[0] : v;
+  return CAMPOS_TAB_KEYS.find((k) => k === raw);
+}
 import { FieldsManager } from "@/components/campos/fields-manager";
 import {
   ReclassDomainsTab,
@@ -61,8 +73,13 @@ export const metadata = { title: "Campos" };
 // teto real segue ~60s.
 export const maxDuration = 300;
 
-export default async function CamposPage() {
+export default async function CamposPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   await requirePermission("manage_field_definitions");
+  const sp = await searchParams;
 
   const supabase = await createClient();
   const sources = await loadSources(supabase);
@@ -145,9 +162,10 @@ export default async function CamposPage() {
     <div className="flex flex-col gap-6">
       {/* Caminho de volta ao Workspace (12/09/2026): as abas desta tela são
           internas (useState) e não levam a lugar nenhum fora dela. */}
-      <BackLink fallback="/" fallbackLabel="Workspace" className="-ml-2 self-start" />
+      <BackLink fallback="/" fallbackLabel="Painéis" className="-ml-2 self-start" />
       <h1 className="text-2xl font-semibold">Campos</h1>
       <CamposTabs
+        initialTab={parseCamposTab(sp.aba)}
         campos={
           <div className="flex flex-col gap-6">
             <p className="text-muted-foreground text-sm">

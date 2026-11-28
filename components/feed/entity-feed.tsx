@@ -9,7 +9,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
-import { GripVertical, Link2, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import { GripVertical, Link2, Pencil, Pin, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -396,11 +396,9 @@ export function EntityFeed({
                         aria-label={item.pinned ? "Desafixar" : "Fixar no topo"}
                         onClick={() => togglePin(item)}
                       >
-                        {item.pinned ? (
-                          <PinOff className="size-3.5" />
-                        ) : (
-                          <Pin className="size-3.5" />
-                        )}
+                        <Pin
+                          className={cn("size-3.5", item.pinned && "fill-current")}
+                        />
                       </Button>
                       {item.kind === "comment" && (item.own || canManage) ? (
                         <>

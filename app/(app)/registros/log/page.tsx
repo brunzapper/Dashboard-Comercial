@@ -85,6 +85,7 @@ export default async function LogPage() {
   return (
     <div className="flex flex-col gap-8">
       {/* sem pr-8 desde 10/10/2026: o sino mora na barra de local. */}
+      <BackLink fallback="/registros" fallbackLabel="Registros" className="-ml-2 self-start" />
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold">Log</h1>
@@ -92,7 +93,6 @@ export default async function LogPage() {
             Sincronizações com o Bitrix e fila de write-back.
           </p>
         </div>
-        <BackLink fallback="/registros" fallbackLabel="Registros" />
       </div>
       <div className="flex flex-col gap-3">
         <div>

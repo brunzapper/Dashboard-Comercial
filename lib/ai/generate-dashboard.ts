@@ -894,7 +894,7 @@ export async function generateDashboardCore(
   return {
     ok: false,
     message:
-      "A IA não conseguiu gerar um JSON válido após algumas tentativas. Revise o rascunho e ajuste/importe manualmente.",
+      "Não consegui montar isso de forma válida depois de algumas tentativas. Tente pedir um widget por vez, ou use \"Usar uma IA externa\" para ajustar o rascunho manualmente.",
     errors: lastErrors,
     draftJson: lastRaw || undefined,
     mode,

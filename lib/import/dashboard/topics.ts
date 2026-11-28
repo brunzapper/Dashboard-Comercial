@@ -214,6 +214,7 @@ export const WIDGET_SETTINGS_TOPIC = {
   baseManual: "base_manual",
   goalTable: "tabelas",
   hideInPresentation: "core",
+  layer: "core",
   appearance: "aparencia",
 } as const satisfies Record<keyof WidgetSettings, SettingsTopic>;
 

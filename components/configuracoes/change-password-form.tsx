@@ -4,9 +4,10 @@
 // changeOwnPassword. Limpa os campos ao concluir com sucesso.
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -22,6 +23,9 @@ export function ChangePasswordForm() {
     initialState
   );
   const formRef = useRef<HTMLFormElement>(null);
+  // 28/11/2026: "mostrar senhas" — sem isso ninguém confere o que digitou.
+  const [show, setShow] = useState(false);
+  const pwType = show ? "text" : "password";
 
   useEffect(() => {
     if (state.success) formRef.current?.reset();
@@ -38,7 +42,7 @@ export function ChangePasswordForm() {
         <Input
           id="currentPassword"
           name="currentPassword"
-          type="password"
+          type={pwType}
           autoComplete="current-password"
           required
         />
@@ -48,7 +52,7 @@ export function ChangePasswordForm() {
         <Input
           id="newPassword"
           name="newPassword"
-          type="password"
+          type={pwType}
           autoComplete="new-password"
           minLength={6}
           required
@@ -59,12 +63,16 @@ export function ChangePasswordForm() {
         <Input
           id="confirmPassword"
           name="confirmPassword"
-          type="password"
+          type={pwType}
           autoComplete="new-password"
           minLength={6}
           required
         />
       </div>
+      <label className="flex items-center gap-2 text-sm">
+        <Checkbox checked={show} onCheckedChange={(v) => setShow(v === true)} />
+        Mostrar senhas
+      </label>
       {state.error ? (
         <p className="text-destructive text-sm" role="alert">
           {state.error}

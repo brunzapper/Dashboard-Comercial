@@ -13,6 +13,7 @@ import { ArchiveRestore, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
 import {
   Table,
   TableBody,
@@ -59,9 +60,10 @@ export function TrashTable({ items }: { items: TrashItem[] }) {
 
   if (items.length === 0) {
     return (
-      <div className="text-muted-foreground rounded-lg border p-8 text-center text-sm">
-        A Lixeira está vazia.
-      </div>
+      <EmptyState icon={Trash2} title="A Lixeira está vazia">
+        Registros excluídos ficam aqui por 30 dias e podem ser restaurados.
+        Depois disso são apagados de vez.
+      </EmptyState>
     );
   }
 

@@ -316,6 +316,7 @@ function MoveSourceButtons({ sourceKey }: { sourceKey: string }) {
         size="icon"
         disabled={pending}
         aria-label="Mover base para cima"
+        title="Mover base para cima"
       >
         <ArrowUp className="size-4" />
       </Button>
@@ -327,6 +328,7 @@ function MoveSourceButtons({ sourceKey }: { sourceKey: string }) {
         size="icon"
         disabled={pending}
         aria-label="Mover base para baixo"
+        title="Mover base para baixo"
       >
         <ArrowDown className="size-4" />
       </Button>
@@ -354,6 +356,7 @@ function DeleteSourceButton({
         size="icon"
         disabled={pending}
         aria-label="Excluir base"
+        title="Excluir base"
         onClick={() => setConfirm(true)}
       >
         <Trash2 className="size-4" />
@@ -550,6 +553,7 @@ function FragmentGroup({
                 size="icon"
                 onClick={() => onEdit(s)}
                 aria-label="Editar base"
+                title="Editar base"
               >
                 <Pencil className="size-4" />
               </Button>

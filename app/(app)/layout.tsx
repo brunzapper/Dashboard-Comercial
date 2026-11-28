@@ -74,6 +74,8 @@ import { ManualSeriesProvider } from "@/components/manual-series-context";
 import { SourceFoldersProvider } from "@/components/source-folders-context";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { RouteTracker } from "@/components/layout/route-tracker";
+import { InlineValidation } from "@/components/ui/inline-validation";
+import { NarrowScreenNotice } from "@/components/layout/narrow-screen-notice";
 import { Toaster } from "@/components/ui/sonner";
 
 // Cada item pode exigir uma `permission`, um `role` ou qualquer papel em `roles`;
@@ -312,6 +314,8 @@ export default async function AppLayout({
         {/* Rastro de navegação: alimenta o destino do botão "voltar" (ele leva
             à tela anterior, não a um lugar fixo). */}
         <RouteTracker />
+        <InlineValidation />
+        <NarrowScreenNotice />
         {/* Feedback global de falha para ações fora de form (lib/feedback/
             notify.ts); só no app autenticado — o viewer /s/ fica sem toasts. */}
         <Toaster />

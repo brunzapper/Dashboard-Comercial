@@ -646,6 +646,13 @@ export function DashboardClient({
       : (tabs[0]?.id ?? "")
   );
   const firstTabId = tabs[0]?.id ?? "";
+  // F2: filtros (período/campo) por aba — selo nas abas de origem.
+  const filterCountByTab: Record<string, number> = {};
+  for (const w of widgets) {
+    if (w.visual_type !== "filtro" && w.visual_type !== "filtro_campo") continue;
+    const tid = w.settings?.tab ?? firstTabId;
+    filterCountByTab[tid] = (filterCountByTab[tid] ?? 0) + 1;
+  }
   // Bucket da barra de período na aba ATIVA ("" no escopo global) e a config
   // EFETIVA dele: com escopo por aba, cada aba pode ter padrão/campo próprios
   // e pode esconder a barra. O mapa vem do servidor; o fallback local usa o
@@ -1438,7 +1445,7 @@ export function DashboardClient({
       <div className={cn("flex flex-col gap-4", presenting && "hidden")} data-board-chrome>
       {/* Saída do board: leva à tela anterior (a barra lateral pode estar
           oculta, e o dashboard é onde mais se entra por link direto). */}
-      <BackLink fallback="/" fallbackLabel="Workspace" className="-ml-2 self-start" />
+      <BackLink fallback="/" fallbackLabel="Painéis" className="-ml-2 self-start" />
       {/* sem pr-8 desde 10/10/2026: o sino mora na barra de local. */}
       <div className="flex items-center justify-between">
         {renaming ? (
@@ -1477,7 +1484,11 @@ export function DashboardClient({
         )}
         {canEdit ? (
           <div className="flex items-center gap-2">
-            <HistoryButtons />
+            {/* D1 (auditoria 28/11/2026): Visualizar × Editar. Fora do modo
+                edição o cabeçalho mostra só "Editar" + ⋮; Desfazer/Refazer só
+                aparecem quando há algo a desfazer, e "Adicionar widget" só na
+                edição (ou com o painel vazio, onde é a primeira ação). */}
+            <HistoryButtons onlyWhenUseful={!editMode} />
             {editMode ? (
               <Button
                 variant="default"
@@ -1491,7 +1502,7 @@ export function DashboardClient({
               </Button>
             ) : canAiEdit ? (
               // Entrada única de edição: dropdown Manual (layout) / IA.
-              <DropdownMenu>
+              <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="sm">
                     <Pencil className="size-4" /> Editar
@@ -1554,7 +1565,12 @@ export function DashboardClient({
               onRequestDraw={(title) => setDrawQuick({ title })}
               onRequestPlacement={beginPlacement}
               trigger={
-                <Button size="sm">
+                <Button
+                  size="sm"
+                  className={
+                    editMode || widgets.length === 0 ? undefined : "hidden"
+                  }
+                >
                   <Plus className="size-4" /> Adicionar widget
                 </Button>
               }
@@ -1596,6 +1612,7 @@ export function DashboardClient({
           onSelect={selectTabSafe}
           editMode={canEdit && editMode}
           onChange={saveTabs}
+          filterCountByTab={filterCountByTab}
         />
       ) : null}
       </div>
@@ -1806,8 +1823,9 @@ export function DashboardClient({
 // Botões Desfazer/Refazer (à esquerda de "Editar layout"). Componente separado
 // para consumir o contexto de dentro do provider. Desabilita nos extremos do
 // histórico e enquanto um restore está em andamento.
-function HistoryButtons() {
+function HistoryButtons({ onlyWhenUseful = false }: { onlyWhenUseful?: boolean }) {
   const { undo, redo, canUndo, canRedo, isRestoring } = useDashboardHistory();
+  if (onlyWhenUseful && !canUndo && !canRedo) return null;
   return (
     <>
       <Button

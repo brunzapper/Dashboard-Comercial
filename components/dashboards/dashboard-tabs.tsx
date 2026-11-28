@@ -6,7 +6,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Filter, Plus, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
@@ -43,12 +43,17 @@ export function DashboardTabs({
   onSelect,
   editMode,
   onChange,
+  filterCountByTab,
 }: {
   tabs: DashboardTab[];
   activeId: string;
   onSelect: (id: string) => void;
   editMode: boolean;
   onChange: (tabs: DashboardTab[]) => void;
+  // F2 (auditoria 28/11/2026): nº de widgets de filtro por aba. Filtro de
+  // período/campo vale para o painel INTEIRO; numa aba que não é a ativa ele
+  // filtra esta sem pista — o selo na aba de origem entrega a pista.
+  filterCountByTab?: Record<string, number>;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DashboardTab | null>(null);
@@ -89,6 +94,9 @@ export function DashboardTabs({
               key={tab.id}
               autoFocus
               defaultValue={tab.name}
+              // 28/11/2026: seleciona o nome padrão ("Aba 2") ao abrir — digitar
+              // agora SUBSTITUI em vez de anexar ("Aba 2Dados").
+              onFocus={(e) => e.currentTarget.select()}
               className="h-8 w-32 text-sm"
               onBlur={(e) => {
                 rename(tab.id, e.target.value.trim() || tab.name);
@@ -119,6 +127,18 @@ export function DashboardTabs({
             >
               {tab.name}
             </button>
+            {!active && (filterCountByTab?.[tab.id] ?? 0) > 0 ? (
+              <button
+                type="button"
+                onClick={() => onSelect(tab.id)}
+                className="bg-background/80 text-foreground inline-flex min-w-5 cursor-pointer items-center justify-center gap-0.5 rounded-full px-1 text-2xs font-semibold"
+                title={`${filterCountByTab![tab.id]} filtro(s) nesta aba valem para o painel inteiro, inclusive esta aba. Clique para ver.`}
+                aria-label={`${filterCountByTab![tab.id]} filtro(s) nesta aba valem para o painel inteiro`}
+              >
+                <Filter className="size-3" aria-hidden />
+                {filterCountByTab![tab.id]}
+              </button>
+            ) : null}
             {editMode ? (
               <>
                 <label

@@ -2,7 +2,8 @@
 // Formulário de criação de dashboard (nome + visibilidade por papel).
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,11 @@ const initial: ActionState = {};
 
 export function NewDashboardForm() {
   const [state, formAction, pending] = useActionState(createDashboard, initial);
+  const router = useRouter();
+  // Criado → abre o painel novo (mesmo padrão do kanban).
+  useEffect(() => {
+    if (state.ok && state.id) router.push(`/dashboards/${state.id}`);
+  }, [state, router]);
 
   return (
     <form action={formAction} className="flex flex-col gap-3 rounded-lg border p-4">

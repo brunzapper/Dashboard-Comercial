@@ -86,6 +86,42 @@ function isIdentChar(ch: string): boolean {
  * permitidos (numéricos + datas + condicionais), usados para resolver [Rótulo]
  * → ref. Rótulo ambíguo (dois campos com o mesmo nome) → erro pedindo a ref.
  */
+/**
+ * Nomes de coluna parecidos com o digitado (até 3): primeiro os que CONTÊM o
+ * texto (ou o inverso), depois por palavras em comum. Só rótulos distintos.
+ */
+export function suggestSimilarLabels(
+  typed: string,
+  catalog: readonly { label: string }[],
+  max = 3
+): string[] {
+  const norm = (t: string) =>
+    t
+      .toLocaleLowerCase("pt-BR")
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .trim();
+  const q = norm(typed);
+  if (!q) return [];
+  const words = q.split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+  const seen = new Set<string>();
+  const scored: { label: string; score: number }[] = [];
+  for (const o of catalog) {
+    const label = o.label.trim();
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    const l = norm(label);
+    let score = 0;
+    if (l.includes(q) || q.includes(l)) score += 10;
+    for (const w of words) if (l.includes(w)) score += 1;
+    if (score > 0) scored.push({ label, score });
+  }
+  return scored
+    .sort((a, b) => b.score - a.score || a.label.localeCompare(b.label, "pt-BR"))
+    .slice(0, max)
+    .map((x) => x.label);
+}
+
 export function tokenizeFormulaText(
   text: string,
   catalog: OperandRef[]
@@ -139,7 +175,18 @@ export function tokenizeFormulaText(
           };
         }
       }
-      if (!ref) return { ok: false, error: `Coluna desconhecida: [${inner}]` };
+      if (!ref) {
+        // U9 (auditoria 28/11/2026): o erro lista até 3 nomes parecidos.
+        const near = suggestSimilarLabels(inner, catalog);
+        return {
+          ok: false,
+          error:
+            `Coluna desconhecida: [${inner}]` +
+            (near.length > 0
+              ? ` — você quis dizer ${near.map((n) => `[${n}]`).join(", ")}?`
+              : ""),
+        };
+      }
       tokens.push({ kind: "field", ref });
       i = end + 1;
       continue;

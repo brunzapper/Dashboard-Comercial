@@ -27,6 +27,7 @@ import { Eye, EyeOff, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -43,7 +44,6 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { ResizableSheetContent } from "@/components/ui/resizable-sheet-content";
-import { cn } from "@/lib/utils";
 import { ROLE_LABELS, type RoleKey } from "@/lib/auth/roles";
 import { DATA_TYPE_LABELS, type FieldDefinition } from "@/lib/records/types";
 import { isCoreDef } from "@/lib/records/core-defs";
@@ -70,7 +70,7 @@ import { FieldsAiCreateSheet } from "./ai-fields-sheet";
 import type { RefOption } from "@/lib/records/date-operands";
 
 function roleLabels(keys: string[]): string {
-  if (keys.length === 0) return "—";
+  if (keys.length === 0) return "Todos";
   return keys.map((k) => ROLE_LABELS[k as RoleKey] ?? k).join(", ");
 }
 
@@ -106,7 +106,7 @@ function FieldRow({
     <TableRow>
       <TableCell className="font-medium">{field.label}</TableCell>
       <TableCell>
-        <code className="text-xs">{field.field_key}</code>
+        <code className="text-muted-foreground text-xs">{field.field_key}</code>
       </TableCell>
       <TableCell>{DATA_TYPE_LABELS[field.data_type]}</TableCell>
       <TableCell>
@@ -213,11 +213,17 @@ function FieldsSection({
         <TableHeader>
           <TableRow>
             <TableHead>Rótulo</TableHead>
-            <TableHead>Chave</TableHead>
+            <TableHead title="Código técnico usado em fórmulas e importações">
+              Chave
+            </TableHead>
             <TableHead>Tipo</TableHead>
             <TableHead>Origem</TableHead>
-            <TableHead>Exibir</TableHead>
-            <TableHead>Visível</TableHead>
+            <TableHead title="Mostra o campo nos seletores do construtor e dos filtros">
+              Nos seletores
+            </TableHead>
+            <TableHead title="Papéis que enxergam o campo (— = todos os papéis)">
+              Papéis com acesso
+            </TableHead>
             <TableHead className="text-right">Ações</TableHead>
           </TableRow>
         </TableHeader>
@@ -353,12 +359,29 @@ export function FieldsManager({
     [folders, catalog]
   );
   const showFolders = folderGroups.some((g) => g.folder != null);
-  const activeGroup = showFolders
-    ? (folderGroups.find((g) => g.roots.some((r) => r.key === activeTab)) ??
-      null)
-    : null;
-  const groupCount = (g: (typeof folderGroups)[number]): number =>
-    g.roots.reduce((n, s) => n + (sections[s.key]?.length ?? 0), 0);
+  const countOf = (key: string): number => sections[key]?.length ?? 0;
+  const baseOptions: ComboboxOption[] = [
+    {
+      value: NUCLEO_SECTION,
+      label: `${NUCLEO_LABEL} (${countOf(NUCLEO_SECTION)})`,
+    },
+    ...(showFolders
+      ? folderGroups.flatMap((g) =>
+          g.roots.map((r) => ({
+            value: r.key,
+            label: `${r.label} (${countOf(r.key)})`,
+            group: g.folder?.label ?? IMPLICIT_FOLDER_LABEL,
+          }))
+        )
+      : roots.map((r) => ({
+          value: r.key,
+          label: `${r.label} (${countOf(r.key)})`,
+        }))),
+    {
+      value: GERAIS_SECTION,
+      label: `${GERAIS_LABEL} (${countOf(GERAIS_SECTION)})`,
+    },
+  ];
 
   function openCreate() {
     setEditing(undefined);
@@ -399,114 +422,24 @@ export function FieldsManager({
         </p>
       ) : (
         <>
-          {/* Abas por fonte (mesma receita visual das abas de Registros),
-              dirigidas pelo CATÁLOGO dinâmico (data_sources) + "Gerais".
-              Com PASTAS (0107): [Núcleo] [pastas…] [Gerais] em cima e as
-              bases da pasta ativa embaixo. */}
-          {showFolders ? (
-            <>
-              <div className="flex flex-wrap gap-1 border-b">
-                <button
-                  type="button"
-                  onClick={() => setTab(NUCLEO_SECTION)}
-                  className={cn(
-                    "-mb-px flex items-center gap-2 rounded-t-md border-b-2 px-4 py-2 text-sm font-medium transition-colors",
-                    activeTab === NUCLEO_SECTION
-                      ? "border-brand text-foreground"
-                      : "text-muted-foreground border-transparent hover:text-foreground"
-                  )}
-                >
-                  {NUCLEO_LABEL}
-                  <Badge variant="secondary">
-                    {sections[NUCLEO_SECTION]?.length ?? 0}
-                  </Badge>
-                </button>
-                {folderGroups.map((g) => {
-                  const active = g === activeGroup;
-                  return (
-                    <button
-                      key={g.folder?.id ?? "__sem_pasta__"}
-                      type="button"
-                      onClick={() => setTab(g.roots[0].key)}
-                      className={cn(
-                        "-mb-px flex items-center gap-2 rounded-t-md border-b-2 px-4 py-2 text-sm font-medium transition-colors",
-                        active
-                          ? "border-brand text-foreground"
-                          : "text-muted-foreground border-transparent hover:text-foreground"
-                      )}
-                    >
-                      {g.folder?.label ?? IMPLICIT_FOLDER_LABEL}
-                      <Badge variant="secondary">{groupCount(g)}</Badge>
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setTab(GERAIS_SECTION)}
-                  className={cn(
-                    "-mb-px flex items-center gap-2 rounded-t-md border-b-2 px-4 py-2 text-sm font-medium transition-colors",
-                    activeTab === GERAIS_SECTION
-                      ? "border-brand text-foreground"
-                      : "text-muted-foreground border-transparent hover:text-foreground"
-                  )}
-                >
-                  {GERAIS_LABEL}
-                  <Badge variant="secondary">
-                    {sections[GERAIS_SECTION]?.length ?? 0}
-                  </Badge>
-                </button>
-              </div>
-              {activeGroup ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {activeGroup.roots.map((s) => {
-                    const active = s.key === activeTab;
-                    return (
-                      <button
-                        key={s.key}
-                        type="button"
-                        onClick={() => setTab(s.key)}
-                        className={cn(
-                          "flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                          active
-                            ? "border-brand bg-brand text-brand-foreground"
-                            : "text-muted-foreground hover:text-foreground"
-                        )}
-                      >
-                        {s.label}
-                        <Badge variant="secondary">
-                          {sections[s.key]?.length ?? 0}
-                        </Badge>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </>
-          ) : (
-            <div className="flex flex-wrap gap-1 border-b">
-              {sectionOrder.map((s) => {
-                const active = s.key === activeTab;
-                return (
-                  <button
-                    key={s.key}
-                    type="button"
-                    onClick={() => setTab(s.key)}
-                    className={cn(
-                      "-mb-px flex items-center gap-2 rounded-t-md border-b-2 px-4 py-2 text-sm font-medium transition-colors",
-                      active
-                        ? "border-brand text-foreground"
-                        : "text-muted-foreground border-transparent hover:text-foreground"
-                    )}
-                  >
-                    {s.label}
-                    <Badge variant="secondary">
-                      {sections[s.key]?.length ?? 0}
-                    </Badge>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {/* C1 (auditoria 28/11/2026): UM seletor de Base (com busca) no lugar
+              das ~15 abas em duas fileiras. Dirigido pelo CATÁLOGO dinâmico
+              (data_sources) + Núcleo + "Gerais"; com PASTAS (0107) as bases
+              entram agrupadas pela pasta. */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-muted-foreground text-sm">Base</span>
+            <Combobox
+              aria-label="Base dos campos"
+              value={activeTab}
+              onValueChange={setTab}
+              options={baseOptions}
+              searchPlaceholder="Buscar base..."
+              className="w-72"
+            />
+            <span className="text-muted-foreground text-xs">
+              {sections[activeTab]?.length ?? 0} campo(s) nesta base
+            </span>
+          </div>
           <FieldsSection
             fields={sections[activeTab] ?? []}
             onEdit={openEdit}

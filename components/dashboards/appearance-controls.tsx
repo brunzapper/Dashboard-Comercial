@@ -29,17 +29,30 @@ export function ColorField({
     <div className={cn("flex flex-col gap-1", className)}>
       {label ? <Label className="text-xs">{label}</Label> : null}
       <div className="flex items-center gap-2">
-        <input
-          type="color"
-          aria-label={label ?? "Cor"}
-          value={toHexInput(value)}
-          onChange={(e) => onChange(e.target.value)}
-          className="border-input h-8 w-10 cursor-pointer rounded-md border bg-transparent p-0.5"
-        />
+        {/* 28/11/2026: sem valor, o <input type=color> mostrava AZUL (o valor
+            de fallback do navegador), parecendo uma cor escolhida. Agora uma
+            amostra xadrez ("sem cor definida") cobre o seletor; o clique passa
+            direto para ele. */}
+        <span className="relative inline-flex">
+          <input
+            type="color"
+            aria-label={label ?? "Cor"}
+            value={toHexInput(value)}
+            onChange={(e) => onChange(e.target.value)}
+            className="border-input h-8 w-10 cursor-pointer rounded-md border bg-transparent p-0.5"
+          />
+          {!value ? (
+            <span
+              aria-hidden
+              title="Sem cor definida (usa o padrão)"
+              className="pointer-events-none absolute inset-0 rounded-md border bg-[length:8px_8px] bg-[linear-gradient(45deg,#d4d4d8_25%,transparent_25%,transparent_75%,#d4d4d8_75%),linear-gradient(45deg,#d4d4d8_25%,#fff_25%,#fff_75%,#d4d4d8_75%)] bg-[position:0_0,4px_4px]"
+            />
+          ) : null}
+        </span>
         <input
           type="text"
           value={value ?? ""}
-          placeholder="—"
+          placeholder="Padrão"
           onChange={(e) => onChange(e.target.value)}
           className="border-input h-8 w-28 rounded-md border bg-transparent px-2 text-xs tabular-nums outline-none"
         />

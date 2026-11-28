@@ -11,6 +11,10 @@
 // v1.1: `busyDetail` opcional — raciocínio AO VIVO do modelo exibido sob o
 // busyLabel enquanto gera (efêmero; o painel o alimenta pelo stream ai-turn).
 
+"use client";
+
+import { useEffect, useState } from "react";
+
 import { cn } from "@/lib/utils";
 
 export interface AiChatEntry {
@@ -18,6 +22,23 @@ export interface AiChatEntry {
   text: string;
   errors?: string[];
   summary?: string[];
+}
+
+// Tempo decorrido da chamada em curso (auditoria de UX, IA1: o turno levava
+// minutos mostrando só "Gerando com IA…", sem sinal de que seguia vivo).
+function BusyElapsed() {
+  const [secs, setSecs] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setSecs((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const m = Math.floor(secs / 60);
+  return (
+    <span className="tabular-nums">
+      {m > 0 ? `${m} min ` : ""}
+      {secs % 60} s
+    </span>
+  );
 }
 
 export function AiChatLog({
@@ -70,11 +91,16 @@ export function AiChatLog({
             <div className="text-destructive">
               <p>{e.text}</p>
               {e.errors && e.errors.length > 0 ? (
-                <ul className="mt-1 max-h-32 list-disc overflow-y-auto pl-5">
-                  {e.errors.map((err, j) => (
-                    <li key={j}>{err}</li>
-                  ))}
-                </ul>
+                <details className="mt-1">
+                  <summary className="cursor-pointer underline">
+                    Detalhes técnicos ({e.errors.length})
+                  </summary>
+                  <ul className="mt-1 max-h-32 list-disc overflow-y-auto pl-5">
+                    {e.errors.map((err, j) => (
+                      <li key={j}>{err}</li>
+                    ))}
+                  </ul>
+                </details>
               ) : null}
             </div>
           )}
@@ -82,7 +108,13 @@ export function AiChatLog({
       ))}
       {busy ? (
         <div className="text-muted-foreground text-xs">
-          <p>{busyLabel}</p>
+          <p>
+            {busyLabel} <BusyElapsed />
+            <span className="block opacity-80">
+              Pode levar alguns minutos. Você pode fechar o painel; a conversa
+              fica salva.
+            </span>
+          </p>
           {busyNotice ? (
             <p className="text-amber-700 mt-1 dark:text-amber-500">
               {busyNotice}
@@ -90,7 +122,9 @@ export function AiChatLog({
           ) : null}
           {busyDetail ? (
             <p className="mt-1 border-l-2 pl-2 whitespace-pre-wrap italic opacity-80">
-              <span className="font-medium not-italic">Raciocínio:</span>{" "}
+              <span className="font-medium not-italic">
+                Raciocínio do modelo (pode vir em inglês):
+              </span>{" "}
               {busyDetail}
             </p>
           ) : null}

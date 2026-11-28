@@ -177,6 +177,7 @@ export default async function FontesPage() {
   return (
     <div className="flex flex-col gap-8">
       {/* sem pr-8 desde 10/10/2026: o sino mora na barra de local. */}
+      <BackLink fallback="/registros" fallbackLabel="Registros" className="-ml-2 self-start" />
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold">Bases</h1>
@@ -186,7 +187,6 @@ export default async function FontesPage() {
             de CSV em Registros.
           </p>
         </div>
-        <BackLink fallback="/registros" fallbackLabel="Registros" />
       </div>
       <SourceFoldersManager folders={folders} sources={sources} />
       <SourcesManager

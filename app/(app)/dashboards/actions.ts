@@ -97,6 +97,7 @@
 "use server";
 
 import { normalizeLegacyWidget } from "@/lib/widgets/quick-table/goal-convert";
+import { clampWidgetLayer } from "@/lib/widgets/layer";
 import { validateRealizedSource } from "@/lib/indicators/validate";
 import { revalidatePath } from "next/cache";
 
@@ -242,6 +243,8 @@ import {
 export interface ActionState {
   ok?: boolean;
   message?: string;
+  // id do recurso criado (o cliente navega até ele) — usado por createDashboard.
+  id?: string;
 }
 
 export interface WidgetInput {
@@ -275,20 +278,26 @@ export async function createDashboard(
   // insert de um usuário de OUTRA org falhar no WITH CHECK da RLS.
   const orgId = await getActiveOrgId();
   const supabase = await createClient();
-  const { error } = await supabase.from("dashboards").insert({
-    name,
-    owner_user_id: session.user.id,
-    visible_to_roles: visible,
-    is_shared: visible.length > 0,
-    // Dashboard novo nasce no espaço FINO nativo (sem rowHeight = linha
-    // quadrada) — sem o carimbo, a leitura o trataria como legado e gravaria o
-    // rowHeight de conversão 10.5 na primeira edição de settings.
-    settings: { canvas: { gridVersion: GRID_VERSION } },
-    ...(orgId ? { organization_id: orgId } : {}),
-  });
+  const { data: created, error } = await supabase
+    .from("dashboards")
+    .insert({
+      name,
+      owner_user_id: session.user.id,
+      visible_to_roles: visible,
+      is_shared: visible.length > 0,
+      // Dashboard novo nasce no espaço FINO nativo (sem rowHeight = linha
+      // quadrada) — sem o carimbo, a leitura o trataria como legado e gravaria o
+      // rowHeight de conversão 10.5 na primeira edição de settings.
+      settings: { canvas: { gridVersion: GRID_VERSION } },
+      ...(orgId ? { organization_id: orgId } : {}),
+    })
+    .select("id")
+    .single();
   if (error) return { ok: false, message: error.message };
   revalidatePath("/");
-  return { ok: true, message: `Dashboard "${name}" criado.` };
+  // 28/11/2026: devolve o id — o formulário leva a pessoa ao painel criado (o
+  // kanban já fazia; o dashboard ficava no painel lateral, "enterrado" na lista).
+  return { ok: true, message: `Dashboard "${name}" criado.`, id: created?.id };
 }
 
 // ---------------- Kanbans dedicados (dashboards.kind 'kanban') ----------------
@@ -349,7 +358,15 @@ export async function createBoard(
       }
       kanban.groupField = groupField;
     }
-    kanban.card = { titleField: "title" };
+    // K4 (auditoria 28/11/2026): quadro NOVO já mostra responsável e valor no
+    // card (antes só o título). Quadros existentes não mudam; o campo que
+    // define as colunas não se repete no card.
+    kanban.card = {
+      titleField: "title",
+      extraFields: ["responsible_id", "value"].filter(
+        (ref) => ref !== kanban.groupField
+      ),
+    };
   }
 
   // Carimbo de org (multi-org, 0090) — ver createDashboard.
@@ -1988,6 +2005,38 @@ export async function saveWidgetSettings(
   if (maintenance) {
     await reconcileAllocationBestEffort({ kind: "widget", id: widgetId });
   }
+  return { ok: true };
+}
+
+// Camada do widget (settings.layer — "Trazer para frente/Enviar para trás").
+// Patch de UMA chave relendo o settings do BANCO: o grid não tem a aparência
+// otimista do card, e regravar o jsonb inteiro dele a atropelaria.
+export async function saveWidgetLayer(
+  widgetId: string,
+  dashboardId: string,
+  layer: number
+): Promise<ActionState> {
+  const session = await getSessionInfo();
+  if (!session) return { ok: false, message: "Sessão expirada." };
+  const supabase = await createClient();
+  const { data: row, error: readErr } = await supabase
+    .from("widgets")
+    .select("settings")
+    .eq("id", widgetId)
+    .eq("dashboard_id", dashboardId)
+    .maybeSingle();
+  if (readErr) return { ok: false, message: readErr.message };
+  if (!row) return { ok: false, message: "Widget não encontrado." };
+  const settings = { ...((row.settings ?? {}) as WidgetSettings) };
+  const clamped = clampWidgetLayer(layer);
+  if (clamped === 0) delete settings.layer;
+  else settings.layer = clamped;
+  const { error } = await supabase
+    .from("widgets")
+    .update({ settings })
+    .eq("id", widgetId)
+    .eq("dashboard_id", dashboardId);
+  if (error) return { ok: false, message: error.message };
   return { ok: true };
 }
 

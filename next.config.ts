@@ -16,6 +16,10 @@ const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
+  // 28/11/2026: o widget Imagem passou a usar ARQUIVO ENVIADO, servido pela
+  // própria origem (/api/widget-images, /s/<token>/img) — nenhuma imagem
+  // externa é carregada, então `https:` (aberto no mesmo dia) foi REMOVIDO e o
+  // risco de pixel de rastreio some. Ver docs/seguranca.md.
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "connect-src 'self' https://*.supabase.co wss://*.supabase.co",

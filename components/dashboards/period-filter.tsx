@@ -361,7 +361,12 @@ function PeriodBarConfig({
           <Settings2 className="size-4" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="flex flex-col gap-3">
+      {/* BP1 (auditoria 28/11/2026): largo o bastante p/ ler o rótulo da base
+          e o campo de data sem cortar — rolagem só na vertical. */}
+      <PopoverContent
+        align="end"
+        className="flex max-h-[80vh] w-[34rem] max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-x-hidden overflow-y-auto"
+      >
         {hasTabs ? (
           <div className="flex flex-col gap-1.5">
             <Label>Escopo do período</Label>
@@ -408,6 +413,10 @@ function PeriodBarConfig({
             disabled={locked}
             aria-label="Período padrão"
           />
+          <p className="text-muted-foreground text-xs">
+            É o período de quem abre o painel pela primeira vez. A barra pode
+            mostrar outro: a última escolha de cada pessoa fica lembrada.
+          </p>
         </div>
         <div className="flex flex-col gap-1.5">
           <Label>Campo de data primário (visível)</Label>
@@ -440,7 +449,7 @@ function PeriodBarConfig({
                 .flatMap((root) => [root, ...subSourcesOf(root.key, catalog)])
                 .map((s) => (
                   <div key={s.key} className="flex items-center gap-2">
-                    <span className="text-muted-foreground w-32 shrink-0 text-xs">
+                    <span className="text-muted-foreground w-40 shrink-0 truncate text-xs" title={s.label}>
                       {s.parentKey ? "↳ " : ""}
                       {s.label}
                     </span>
@@ -453,6 +462,7 @@ function PeriodBarConfig({
                       }
                       disabled={locked}
                       aria-label={`Campo de data — ${s.label}`}
+                      className="min-w-0 flex-1"
                     />
                   </div>
                 ))}

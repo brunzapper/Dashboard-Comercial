@@ -7472,7 +7472,12 @@ principalmente — para mantenedores humanos.
     (`/kanbans/w/[widgetId]`) NÃO é uma action de widget-no-dashboard: é um
     contexto de visualização próprio (como a Agenda) que ignora os filtros do
     pai POR INTEIRO e POR DESIGN — RSC → `runKanban` direto, barra de período
-    própria. Ver §4.10.
+    própria. A PRÉVIA AO VIVO do construtor (28/11/2026,
+    `previewWidgetDraft` em `deferred-widget-actions.ts`) segue a mesma régua
+    para um widget em RASCUNHO: `scopeForDraftWidget` reusa `scopeForWidget`
+    com o rascunho no lugar da linha gravada (período pelo resolver único) e o
+    rascunho sai do MESMO `save()` do construtor (`previewSink`) — nunca de uma
+    segunda montagem. Ver §4.10.
 
 13. **Linhas core de `field_definitions` são OVERRIDES, nunca campos custom.**
     A migração 0086 seeda as colunas do núcleo de `records` como linhas

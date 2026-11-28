@@ -91,7 +91,10 @@ export function SnapshotClient({
   conversionPeriodById,
   filterOptionsById,
   quickFiltersById,
+  imageBase,
 }: {
+  // Base das imagens enviadas no link público: /s/<token>/img.
+  imageBase?: string;
   snapshotName: string;
   dashboardName: string;
   tabName: string;
@@ -187,7 +190,7 @@ export function SnapshotClient({
 
   return (
     <SnapshotModeProvider
-      value={{ snapshot: true, quickTableResults, kanbanResults }}
+      value={{ snapshot: true, quickTableResults, kanbanResults, imageBase }}
     >
       <DashboardHistoryProvider dashboardId={dashboardId} seed={historySeed}>
         {/* Largura total (sem max-width): o snapshot não tem sidebar e deve

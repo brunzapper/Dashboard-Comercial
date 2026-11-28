@@ -558,11 +558,18 @@ export function FieldForm({
           <div className="flex flex-col gap-1.5">
             <Label>Visível para os papéis</Label>
             <RoleChecks name="visible_to_roles" selected={field?.visible_to_roles ?? []} />
+            <p className="text-muted-foreground text-xs">
+              Nenhum papel marcado = só administradores veem o campo.
+            </p>
           </div>
 
           <div className="flex flex-col gap-1.5">
             <Label>Editável pelos papéis</Label>
             <RoleChecks name="editable_by_roles" selected={field?.editable_by_roles ?? []} />
+            <p className="text-muted-foreground text-xs">
+              Quem tem a permissão &quot;editar valores&quot; também edita, mesmo
+              sem o papel marcado aqui.
+            </p>
           </div>
         </>
       )}
@@ -655,12 +662,16 @@ export function FieldForm({
               defaultChecked={field?.is_local ?? false}
               className="size-4 accent-primary"
             />
-            Campo só do app (nunca vem de sync)
+            Campo só do app (não é sincronizado com o Bitrix)
           </label>
         ) : null}
         <div className="flex items-center gap-2">
-          <Label htmlFor="sort_order" className="text-sm">
-            Ordem
+          <Label
+            htmlFor="sort_order"
+            className="text-sm"
+            title="Posição do campo nas listas e na edição do registro (menor aparece antes)"
+          >
+            Ordem de exibição
           </Label>
           <Input
             id="sort_order"

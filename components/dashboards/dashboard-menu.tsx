@@ -55,6 +55,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -268,13 +269,17 @@ export function DashboardMenu({
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
           <Button variant="outline" size="icon" aria-label="Mais opções">
             <MoreVertical className="size-4" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          {/* 28/11/2026 (D1): itens agrupados por tema — eram 10 itens soltos. */}
+          <DropdownMenuLabel className="text-muted-foreground text-xs">
+            Exibir
+          </DropdownMenuLabel>
           <DropdownMenuItem onSelect={() => toggleFullscreen()}>
             <Maximize className="size-4" /> Modo tela cheia
           </DropdownMenuItem>
@@ -289,6 +294,9 @@ export function DashboardMenu({
           {canEdit ? (
           <>
           <DropdownMenuSeparator />
+          <DropdownMenuLabel className="text-muted-foreground text-xs">
+            Visual
+          </DropdownMenuLabel>
           <DropdownMenuItem
             onSelect={(e) => {
               e.preventDefault();
@@ -303,7 +311,7 @@ export function DashboardMenu({
               setBgOpen(true);
             }}
           >
-            <Palette className="size-4" /> Aparência do dashboard
+            <Palette className="size-4" /> Fundo, data e fonte
           </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={(e) => {
@@ -311,8 +319,12 @@ export function DashboardMenu({
               setCanvasOpen(true);
             }}
           >
-            <LayoutGrid className="size-4" /> Área de trabalho
+            <LayoutGrid className="size-4" /> Grade e densidade
           </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel className="text-muted-foreground text-xs">
+            Dados
+          </DropdownMenuLabel>
           <DropdownMenuItem
             onSelect={(e) => {
               e.preventDefault();
@@ -330,6 +342,9 @@ export function DashboardMenu({
             <PencilLine className="size-4" /> Base manual
           </DropdownMenuItem>
           <DropdownMenuSeparator />
+          <DropdownMenuLabel className="text-muted-foreground text-xs">
+            Compartilhar
+          </DropdownMenuLabel>
           <DropdownMenuItem
             onSelect={(e) => {
               e.preventDefault();
@@ -369,10 +384,22 @@ export function DashboardMenu({
           className="overflow-y-auto"
         >
           <SheetHeader>
-            <SheetTitle>Aparência do dashboard</SheetTitle>
+            <SheetTitle>Fundo, data e fonte</SheetTitle>
             <SheetDescription>
-              Fundo da área do dashboard e do entorno.
+              Ajustes finos: fundo da área e do entorno, formato de data e
+              escala de fonte.
             </SheetDescription>
+            <Button
+              variant="link"
+              size="sm"
+              className="h-auto self-start p-0 text-xs"
+              onClick={() => {
+                setBgOpen(false);
+                setStyleOpen(true);
+              }}
+            >
+              Quer trocar a linguagem visual inteira? Estilo e apresentação →
+            </Button>
           </SheetHeader>
           <div className="flex flex-col gap-3 px-4 pb-8">
             <div className="flex flex-col gap-1">
@@ -562,6 +589,7 @@ export function DashboardMenu({
           dashboardId={dashboardId}
           settings={settings}
           orgStyleKey={orgStyleKey}
+          onOpenFineTuning={() => setBgOpen(true)}
         />
       ) : null}
       <BoardSourcesDialog
@@ -609,7 +637,7 @@ export function DashboardMenu({
           className="overflow-y-auto"
         >
           <SheetHeader>
-            <SheetTitle>Área de trabalho</SheetTitle>
+            <SheetTitle>Grade e densidade</SheetTitle>
             <SheetDescription>
               Densidade do grid. Arraste a alça no canto (modo edição) para mudar o
               tamanho da área.

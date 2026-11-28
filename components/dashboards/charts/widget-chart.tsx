@@ -66,7 +66,12 @@
 "use client";
 
 import { memo, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, GripVertical } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  GripVertical,
+  MoreHorizontal,
+} from "lucide-react";
 import {
   Area,
   Bar,
@@ -1043,7 +1048,7 @@ export const WidgetChart = memo(function WidgetChart({
   }
 
   if (visualType === "tabela") {
-    return (
+    const table = (
       <AppearanceTable
         data={data}
         appearance={ap}
@@ -1053,6 +1058,20 @@ export const WidgetChart = memo(function WidgetChart({
         onChange={change}
       />
     );
+    // T4 (auditoria 28/11/2026): tabela agregada SEM dimensões é só o total —
+    // no modo edição diz isso e aponta onde acrescentar colunas.
+    if (!dimKey && editable) {
+      return (
+        <div className="flex h-full flex-col">
+          <p className="text-muted-foreground px-2 py-1 text-xs">
+            Sem dimensões: a tabela mostra só o total. Adicione colunas em
+            Editar dados → Dimensões.
+          </p>
+          <div className="min-h-0 flex-1">{table}</div>
+        </div>
+      );
+    }
+    return table;
   }
 
   if (rows.length === 0 || !dimKey) return <EmptyState />;
@@ -1158,7 +1177,11 @@ export const WidgetChart = memo(function WidgetChart({
               dataKey="name"
               stroke="none"
               fill="var(--foreground)"
-              fontSize={chartPx}
+              // G3 (auditoria 28/11/2026): o nome da etapa fica ao lado da
+              // ponta — em fonte pequena parecia solto. Piso de 12 px e peso
+              // médio o prendem visualmente à forma.
+              fontSize={Math.max(chartPx, 12)}
+              fontWeight={500}
             />
             {pieLabelList}
             {pieData.map((_, i) => (
@@ -3210,6 +3233,22 @@ function AppearanceTable({
                     <GripVertical className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-60" />
                   ) : null}
                   <span className={cellSpanClass}>{c.label}</span>
+                  {/* RC8 (auditoria 28/11/2026): o mesmo menu do duplo-clique,
+                      agora descobrível — ícone ⋯ ao passar o mouse. */}
+                  {editable ? (
+                    <button
+                      type="button"
+                      aria-label={`Ordem e cor da coluna ${c.label}`}
+                      title="Ordem e cor da coluna"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openCtx(e, c.key, ["col"]);
+                      }}
+                      className="hover:bg-accent shrink-0 cursor-pointer rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-70 focus-visible:opacity-100"
+                    >
+                      <MoreHorizontal className="size-3" aria-hidden />
+                    </button>
+                  ) : null}
                 </span>
                 {editable ? (
                   <ResizeHandle axis="col" onResize={(w) => setColWidth(c.key, w)} />

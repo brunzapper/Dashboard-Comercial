@@ -334,7 +334,7 @@ export const WIDGET_SETTINGS_DOC = {
           "metric": { "field": "mrr", "agg": "sum" }, "limit": 5 },`,
   note: `"note": { "text": "^^ SEÇÃO\\n# Título\\n- item com **negrito**\\n[Planilha](https://…)" },  // widget "nota": texto. Markdown leve por linha: ^^ kicker, # / ## / ### títulos, - ou 1. listas, > citação, --- filete; inline **negrito**, *itálico*, [rótulo](https://…); (( … )) = comentário do autor (só no modo edição)`,
   shape: `"shape": { "kind": "retangulo", "text": "Etapa 1" },  // widget "forma"; kind: ${enumKeys(SHAPE_KIND_LABELS)}`,
-  image: `"image": { "url": "https://…", "fit": "contain", "alt": "Logo" },  // widget "imagem" (só https); fit: ${enumKeys(IMAGE_FIT_LABELS)}`,
+  image: `"image": { "fit": "contain", "alt": "Logo" },  // widget "imagem": o ARQUIVO é enviado pelo usuário no construtor (você NÃO cria nem informa imagem/URL; "assetId" só existe no que veio do export — preserve-o); fit: ${enumKeys(IMAGE_FIT_LABELS)}`,
   coexistSubSources: `"coexistSubSources": ["<key de Sub-base>"],  // Sub-bases a manter como série/perna PRÓPRIA (conviver com a Base-mãe); ausente/vazio = absorvidas (padrão)`,
   subSeriesMode: `"subSeriesMode": "stacked",                // 2+ sub-bases no widget: stacked (empilhado, default) | total (somado, some a coluna Base) | grouped (lado a lado)`,
   autoSize: `"autoSize": { "width": false, "height": false },`,
@@ -425,6 +425,7 @@ export const WIDGET_SETTINGS_DOC = {
   "headerLabel": "Indicador", "editable": false, "note": "rodapé (regra de cálculo, donos)"
 }`,
   hideInPresentation: `"hideInPresentation": true,              // fora dos slides do modo Apresentar (formulários de lançamento, tabelas de conferência); a computação segue igual`,
+  layer: `"layer": 1,                                // camada quando widgets se sobrepõem: inteiro de -3 a 3, maior fica na frente (ausente = 0)`,
   appearance: `"appearance": {                            // aparência (tudo opcional; TUDO NO NÍVEL RAIZ — NÃO existe sub-objeto "chart")
 ${renderDocBlock(APPEARANCE_DOC, "  ")}
 }`,

@@ -24,6 +24,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -40,6 +41,7 @@ import {
   CalendarDays,
   Check,
   GripVertical,
+  MoreHorizontal,
   Palette,
 } from "lucide-react";
 
@@ -142,13 +144,36 @@ export function FloatingPanel({
   children: ReactNode;
   className?: string;
 }) {
-  // Clampa para não estourar a viewport.
-  const left = Math.min(x, (typeof window !== "undefined" ? window.innerWidth : 9999) - 240);
-  const top = Math.min(y, (typeof window !== "undefined" ? window.innerHeight : 9999) - 220);
+  // v1.4 (28/11/2026): clamp pelo tamanho MEDIDO do painel (antes: constantes
+  // 240×220 — popovers mais largos, como o de aparência da célula, saíam pela
+  // borda direita da tela). Estima 240×220 até a 1ª medição.
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [size, setSize] = useState({ w: 240, h: 220 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    // O callback do ResizeObserver dispara já na 1ª observação e a cada mudança
+    // de tamanho (setState em callback é o uso correto — não em corpo de efeito).
+    const ro = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      const w = width + 18; // padding (p-2) + borda
+      const h = height + 18;
+      setSize((prev) =>
+        Math.abs(prev.w - w) < 1 && Math.abs(prev.h - h) < 1 ? prev : { w, h }
+      );
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const vw = typeof window !== "undefined" ? window.innerWidth : 9999;
+  const vh = typeof window !== "undefined" ? window.innerHeight : 9999;
+  const left = Math.min(x, vw - size.w - 8);
+  const top = Math.min(y, vh - size.h - 8);
   return (
     <BodyPortal>
       <div className="fixed inset-0 z-40" onMouseDown={onClose} />
       <div
+        ref={ref}
         className={cn(
           "bg-popover text-popover-foreground fixed z-50 overflow-y-auto overscroll-contain rounded-md border p-2 shadow-md",
           className
@@ -499,13 +524,26 @@ export function CategoryEditor({
             setMenu({ kind: "ctx", x: e.clientX, y: e.clientY, name: n })
           }
           title="Arraste para reordenar • duplo-clique p/ ordenar/colorir"
-          className="bg-muted hover:bg-accent flex cursor-move items-center gap-1 rounded-full px-2 py-0.5 text-xs"
+          className="bg-muted hover:bg-accent group flex cursor-move items-center gap-1 rounded-full px-2 py-0.5 text-xs"
         >
           <span
             className="size-2.5 rounded-full border"
             style={{ background: catColors[n]?.fill ?? "transparent" }}
           />
           {n}
+          {/* RC8: o menu de ordem/cor também por ícone (antes só duplo-clique). */}
+          <button
+            type="button"
+            aria-label={`Ordem e cor de ${n}`}
+            title="Ordem e cor"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenu({ kind: "ctx", x: e.clientX, y: e.clientY, name: n });
+            }}
+            className="hover:bg-background/60 -mr-1 cursor-pointer rounded-full p-0.5 opacity-50 group-hover:opacity-100 focus-visible:opacity-100"
+          >
+            <MoreHorizontal className="size-3" aria-hidden />
+          </button>
         </span>
       ))}
 

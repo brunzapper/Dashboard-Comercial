@@ -56,6 +56,7 @@ export default async function ImportarPage() {
   return (
     <div className="flex flex-col gap-6">
       {/* sem pr-8 desde 10/10/2026: o sino mora na barra de local. */}
+      <BackLink fallback="/registros" fallbackLabel="Registros" className="-ml-2 self-start" />
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold">Importar CSV</h1>
@@ -65,7 +66,6 @@ export default async function ImportarPage() {
             vez de duplicar, e edições feitas no app são preservadas.
           </p>
         </div>
-        <BackLink fallback="/registros" fallbackLabel="Registros" />
       </div>
       <ImportWizard sources={sources} fields={fields} ai={ai} />
     </div>

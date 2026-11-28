@@ -228,7 +228,7 @@ export function ConnectorLayer({
                 data-conn-ui
                 fill="none"
                 stroke="transparent"
-                strokeWidth={12}
+                strokeWidth={18}
                 style={{
                   pointerEvents: editMode ? "stroke" : "none",
                   cursor: "pointer",
@@ -278,6 +278,16 @@ export function ConnectorLayer({
       {/* Âncoras de criação: 4 pontos por widget, acima dos cards (z-30). */}
       {connectMode ? (
         <div className="absolute inset-0 z-30" style={{ pointerEvents: "none" }}>
+          {/* 28/11/2026: dica de uso — antes o modo só mostrava pontos soltos e
+              quem tentava ARRASTAR de um ponto a outro não criava nada. */}
+          <div
+            role="status"
+            className="bg-background text-foreground sticky top-2 mx-auto w-fit rounded-full border px-3 py-1 text-xs shadow-md"
+          >
+            {pendingFrom
+              ? "Agora clique no ponto de destino (em outro widget)."
+              : "Clique no ponto de origem e depois no ponto de destino. Clique em \"Conectar\" de novo para sair."}
+          </div>
           {widgets.map((w) => {
             const r = rectById.get(w.id);
             if (!r) return null;
@@ -302,14 +312,14 @@ export function ConnectorLayer({
                     onAnchorClick(w.id, side, a);
                   }}
                   className={
-                    "absolute size-3 rounded-full border-2 transition-transform hover:scale-125 " +
+                    "absolute size-4 rounded-full border-2 transition-transform hover:scale-125 " +
                     (active
                       ? "border-background bg-foreground"
                       : "border-background bg-brand")
                   }
                   style={{
-                    left: a.x - 6,
-                    top: a.y - 6,
+                    left: a.x - 8,
+                    top: a.y - 8,
                     pointerEvents: "auto",
                   }}
                 />

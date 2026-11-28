@@ -371,6 +371,14 @@ export interface PlanEditorProps {
   onDeleted: () => void;
 }
 
+// Passos do editor (M1): âncoras das seções, na ordem de preenchimento.
+const PLAN_STEPS = [
+  { id: "comp-step-plano", label: "Plano" },
+  { id: "comp-step-indicadores", label: "Indicadores" },
+  { id: "comp-step-comissoes", label: "Comissões" },
+  { id: "comp-step-total", label: "Total e revisão" },
+] as const;
+
 export function PlanEditor(props: PlanEditorProps) {
   const sourceLabels = useSourceLabels();
   const [pending, startTransition] = useTransition();
@@ -853,8 +861,34 @@ export function PlanEditor(props: PlanEditorProps) {
 
   return (
     <div className="flex flex-col gap-6">
+      {/* M1 (auditoria 28/11/2026): o editor é uma página longa — os PASSOS
+          ficam fixos no topo e levam à seção. A ordem é a do preenchimento. */}
+      <nav
+        aria-label="Passos do plano"
+        className="bg-background/95 sticky top-0 z-10 -mx-2 flex flex-wrap items-center gap-1 border-b px-2 py-2 backdrop-blur"
+      >
+        {PLAN_STEPS.map((s, i) => (
+          <Button
+            key={s.id}
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1.5 px-2 text-xs"
+            onClick={() =>
+              document
+                .getElementById(s.id)
+                ?.scrollIntoView({ behavior: "smooth", block: "start" })
+            }
+          >
+            <span className="bg-muted text-foreground inline-flex size-5 items-center justify-center rounded-full text-2xs font-semibold">
+              {i + 1}
+            </span>
+            {s.label}
+          </Button>
+        ))}
+      </nav>
       {/* Identidade do plano */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div id="comp-step-plano" className="grid scroll-mt-14 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="comp-plan-name">Nome do plano</Label>
           <Input
@@ -955,13 +989,14 @@ export function PlanEditor(props: PlanEditorProps) {
       </div>
 
       {/* Fatores */}
-      <div className="flex flex-col gap-3">
+      <div id="comp-step-indicadores" className="flex scroll-mt-14 flex-col gap-3">
         <div className="flex items-center gap-2">
           <h2 className="text-lg font-medium">Indicadores</h2>
           <Badge variant={Math.round(weightSum) === 100 ? "secondary" : "outline"}>
             Σ pesos: {weightSum.toLocaleString("pt-BR")}%
           </Badge>
-          {Math.round(weightSum) !== 100 ? (
+          {/* M1: o aviso só aparece depois da primeira entrada (pesos > 0). */}
+          {weightSum > 0 && Math.round(weightSum) !== 100 ? (
             <span className="text-xs text-amber-600">
               Os pesos não somam 100% — a conta usa os pesos literais.
             </span>
@@ -1357,7 +1392,7 @@ export function PlanEditor(props: PlanEditorProps) {
       </div>
 
       {/* Comissões por faixa (multi-bloco) */}
-      <div className="flex flex-col gap-2 rounded-md border p-3">
+      <div id="comp-step-comissoes" className="flex scroll-mt-14 flex-col gap-2 rounded-md border p-3">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-medium">Comissões por faixa</h2>
           <Button
@@ -1585,7 +1620,7 @@ export function PlanEditor(props: PlanEditorProps) {
       </div>
 
       {/* Fórmula livre do total (avançado) */}
-      <div className="flex flex-col gap-2 rounded-md border p-3">
+      <div id="comp-step-total" className="flex scroll-mt-14 flex-col gap-2 rounded-md border p-3">
         <label className="flex items-center gap-2 text-sm font-medium">
           <Checkbox
             checked={useTotalFormula}
@@ -1614,7 +1649,9 @@ export function PlanEditor(props: PlanEditorProps) {
         ) : null}
       </div>
 
-      <div className="flex items-center gap-2">
+      {/* M1: barra de ação FIXA no rodapé — o botão deixa de existir só no fim
+          de três telas de rolagem. */}
+      <div className="bg-background/95 sticky bottom-0 z-10 -mx-2 flex items-center gap-2 border-t px-2 py-3 backdrop-blur">
         <Button type="button" onClick={save} disabled={pending}>
           {pending ? "Salvando…" : props.plan ? "Salvar plano" : "Criar plano"}
         </Button>

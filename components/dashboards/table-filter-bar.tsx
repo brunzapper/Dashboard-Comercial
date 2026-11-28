@@ -25,7 +25,7 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Plus, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { ListFilter, Plus, Search, Trash2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
@@ -238,8 +238,9 @@ export function TableFilterBar({
           className="h-8 shrink-0 gap-1 px-2"
           onClick={() => setOpen((v) => !v)}
           aria-label="Filtros"
+          title="Filtrar linhas da tabela"
         >
-          <SlidersHorizontal className="size-3.5" />
+          <ListFilter className="size-3.5" />
           {activeCount > 0 ? (
             <span className="tabular-nums">{activeCount}</span>
           ) : null}
