@@ -19,7 +19,7 @@ export default function AppNotFound() {
         href="/"
         className="hover:bg-accent rounded-md border px-4 py-2 text-sm font-medium"
       >
-        Ir para o Workspace
+        Ir para os Painéis
       </Link>
     </div>
   );

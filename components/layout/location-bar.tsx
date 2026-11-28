@@ -15,7 +15,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { MoreVertical, X } from "lucide-react";
+import { Menu, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { breadcrumbsFor } from "@/lib/nav/breadcrumbs";
@@ -62,9 +62,12 @@ export function LocationBar({
             menuOpen ? "Fechar menu de navegação" : "Abrir menu de navegação"
           }
           aria-expanded={menuOpen}
-          className="text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring/50 grid size-6 shrink-0 place-items-center rounded-sm focus-visible:ring-[3px] focus-visible:outline-none"
+          title={menuOpen ? "Fechar menu" : "Menu"}
+          className="text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring/50 grid size-8 shrink-0 place-items-center rounded-sm focus-visible:ring-[3px] focus-visible:outline-none"
         >
-          {menuOpen ? <X className="size-4" /> : <MoreVertical className="size-4" />}
+          {/* ☰ (menu) no lugar de ⋮ (que o app usa para "mais opções"). Alvo de
+              32px (era 24px). */}
+          {menuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
         </button>
       ) : null}
       <nav
@@ -81,7 +84,7 @@ export function LocationBar({
             {c.href ? (
               <Link
                 href={c.href}
-                className="hover:bg-accent hover:text-foreground shrink-0 rounded-sm px-1.5 py-0.5 font-medium"
+                className="hover:bg-accent hover:text-foreground shrink-0 rounded-sm px-2 py-1.5 font-medium"
               >
                 {c.label}
               </Link>

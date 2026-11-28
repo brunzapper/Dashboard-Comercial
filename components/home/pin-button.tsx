@@ -11,7 +11,7 @@
 "use client";
 
 import { useState } from "react";
-import { Pin, PinOff } from "lucide-react";
+import { Pin } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { useBackgroundSave } from "@/lib/feedback/use-background-save";
@@ -66,7 +66,10 @@ export function PinButton({
         className
       )}
     >
-      {pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+      {/* 28/11/2026: o ESTADO é o alfinete preenchido (fixado) × vazado (não
+          fixado). Antes fixado mostrava PinOff (alfinete riscado = a AÇÃO), que
+          lia-se como "desativado". O que o clique faz fica no title. */}
+      <Pin className={cn("size-4", pinned && "fill-current")} />
     </button>
   );
 }

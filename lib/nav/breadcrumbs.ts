@@ -83,7 +83,10 @@ export function breadcrumbsFor(
     }
     case "registros": {
       const root: Crumb = { label: "Dados", href: "/registros" };
-      if (!second) return close([root]);
+      // 28/11/2026: "Dados / Registros" — a trilha agora bate com o título da
+      // página (antes só "Dados", enquanto o h1 dizia "Registros").
+      if (!second)
+        return close([root, { label: "Registros", href: null }]);
       // v1.1: triagem de novas Bases de Sync, abaixo de Bases.
       if (second === "bases" && third === "sync") {
         return close([

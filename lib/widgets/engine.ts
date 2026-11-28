@@ -98,6 +98,7 @@ import {
   type RecordRow,
 } from "@/lib/records/types";
 import { isCoreDef } from "@/lib/records/core-defs";
+import { STAGE_SEMANTIC_LABELS } from "@/lib/records/detail-fields";
 import {
   AGG_LABELS,
   DATE_AGG_LABELS,
@@ -3352,6 +3353,16 @@ export async function runWidget(
           const src = toSourceKey(String(v));
           r[key] = SOURCE_LABELS[src] ?? String(v);
         }
+      }
+      continue;
+    }
+    // G1 (auditoria 28/11/2026): a Situação sai do banco como código interno
+    // (open/won/lose) e a pizza/legenda mostrava o código cru. Só o RÓTULO muda
+    // (pós-RPC, como record_type) — filtros e agrupamento seguem no código.
+    if (dim.field === "stage_semantic") {
+      for (const r of rows) {
+        const v = r[key];
+        if (v != null) r[key] = STAGE_SEMANTIC_LABELS[String(v)] ?? String(v);
       }
       continue;
     }

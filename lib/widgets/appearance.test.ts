@@ -5,7 +5,7 @@
 // entre as séries, não por uma série isolada).
 import { describe, expect, it } from "vitest";
 
-import { limitCategories } from "@/lib/widgets/appearance";
+import { effectiveDataLabels, limitCategories } from "@/lib/widgets/appearance";
 import { subSeriesCatTotalKey } from "@/lib/widgets/sub-series";
 
 describe("limitCategories", () => {
@@ -45,5 +45,19 @@ describe("limitCategories", () => {
     expect(out.map((r) => r.dim_2)).toEqual(["B", "Outros"]);
     // "Outros" soma cada chave — inclusive o total (rank/ordenação seguem).
     expect(out[1]).toMatchObject({ sb_0_0: 10, sb_1_0: 1, [total]: 11 });
+  });
+});
+
+describe("effectiveDataLabels (G2)", () => {
+  it("barras sem configuração mostram o valor", () => {
+    expect(effectiveDataLabels("barra", undefined)).toEqual({ show: true });
+    expect(effectiveDataLabels("barra_horizontal", undefined)).toEqual({
+      show: true,
+    });
+  });
+  it("quem desligou continua sem rótulo; outros tipos não mudam", () => {
+    expect(effectiveDataLabels("barra", { show: false })).toEqual({ show: false });
+    expect(effectiveDataLabels("linha", undefined)).toBeUndefined();
+    expect(effectiveDataLabels("pizza", undefined)).toBeUndefined();
   });
 });

@@ -407,10 +407,22 @@ const METRIC_TONE: Record<OperacaoMetricView["tone"], string> = {
   bad: "text-destructive",
 };
 
+// O1 (auditoria 28/11/2026): a cor tem significado FIXO e dito (tooltip), e o
+// número é grande o bastante para ler de relance.
+const METRIC_TONE_HINT: Record<OperacaoMetricView["tone"], string | undefined> = {
+  neutral: undefined,
+  ok: "Em dia",
+  warn: "Atenção: se aproxima do prazo",
+  bad: "Atraso ou falha: precisa de ação",
+};
+
 function OperacaoMetric({ metric }: { metric: OperacaoMetricView }) {
   return (
-    <span className="ml-auto shrink-0 text-right whitespace-nowrap">
-      <b className={cn("block text-sm font-semibold tracking-tight tabular-nums", METRIC_TONE[metric.tone])}>
+    <span
+      className="ml-auto shrink-0 text-right whitespace-nowrap"
+      title={METRIC_TONE_HINT[metric.tone]}
+    >
+      <b className={cn("block text-lg leading-tight font-semibold tracking-tight tabular-nums", METRIC_TONE[metric.tone])}>
         {metric.value}
       </b>
       <span className="text-muted-foreground block text-micro">{metric.caption}</span>

@@ -163,11 +163,11 @@ describe("seleção em massa em /registros", () => {
   });
 });
 
-describe("duplo clique abre o registro", () => {
-  it("dblclick no corpo da linha abre o painel içado (título no Sheet)", () => {
+describe("abrir o registro", () => {
+  it("um clique no NOME abre o painel içado (título no Sheet)", () => {
     renderTable();
     expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.doubleClick(screen.getByText("Beta"));
+    fireEvent.click(screen.getByRole("button", { name: "Beta" }));
     const dialog = screen.getByRole("dialog");
     expect(dialog.textContent).toContain("Beta");
   });

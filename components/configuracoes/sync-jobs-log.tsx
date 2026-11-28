@@ -107,7 +107,7 @@ export function SyncJobsLog({ rows }: { rows: SyncJobLogRow[] }) {
                 <th className="px-3 py-2 text-left font-medium">Tipo</th>
                 <th className="px-3 py-2 text-left font-medium">Origem</th>
                 <th className="px-3 py-2 text-right font-medium">Janela (dias)</th>
-                <th className="px-3 py-2 text-right font-medium">Novos / Atualizados</th>
+                <th className="px-3 py-2 text-right font-medium">Registros</th>
                 <th className="px-3 py-2 text-left font-medium">Quando</th>
                 <th className="px-3 py-2 text-left font-medium">Detalhe</th>
               </tr>
@@ -131,13 +131,19 @@ export function SyncJobsLog({ rows }: { rows: SyncJobLogRow[] }) {
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums">{r.days ?? "—"}</td>
                   <td className="px-3 py-2 text-right tabular-nums">
-                    {r.inserted} / {r.updated}
+                    {/* 28/11/2026: "0 / 113" não dizia qual número era qual. */}
+                    {r.inserted} novos · {r.updated} atualizados
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap">
                     {fmtDate(r.finishedAt ?? r.createdAt)}
                   </td>
-                  <td className="px-3 py-2 text-destructive break-all">
-                    {r.error ?? ""}
+                  <td
+                    className={cn(
+                      "px-3 py-2 break-all",
+                      r.error ? "text-destructive" : "text-muted-foreground"
+                    )}
+                  >
+                    {r.error ?? "Sem erros"}
                   </td>
                 </tr>
               ))}

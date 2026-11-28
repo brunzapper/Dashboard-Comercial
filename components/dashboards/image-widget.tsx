@@ -1,5 +1,8 @@
-// Versão: 1.0 | Data: 17/07/2026
-// Widget Imagem (visual_type 'imagem'): renderiza uma URL https externa num
+// Versão: 2.0 | Data: 28/11/2026
+// v2.0: a imagem é um arquivo ENVIADO (settings.image.assetId → /api/widget-images
+// no app, /s/<token>/img no link público); a URL externa saiu (e com ela o
+// `https:` do img-src do CSP). Widget antigo por link mostra aviso.
+// Widget Imagem (visual_type 'imagem'): renderiza a imagem enviada num
 // <img> SEM cromo de card (frameless, fundo transparente — PNG com alpha
 // aparece limpo sobre o dashboard). Redimensionar é o resize nativo do grid;
 // settings.image.fit (object-fit) controla como a imagem ocupa o card.
@@ -7,10 +10,9 @@
 // (portal no body — position:fixed não funciona dentro do item transformado
 // do grid) ou abrir um link personalizado em nova aba (nunca a URL da
 // própria imagem). No modo edição, clicar no card abre o editor.
-// Segurança: a URL é re-validada AQUI além da escrita (sanitizeHttpsUrl) —
-// o settings congelado chega ao viewer público de snapshots sem passar
-// pelas actions; nada que não seja https vira src/href. referrerPolicy
-// no-referrer evita vazar a URL do dashboard ao host da imagem.
+// Segurança: o src só é montado de um UUID (widgetImageSrc) e o href do clique
+// segue https (sanitizeHttpsUrl) — o settings congelado chega ao viewer público
+// de snapshots sem passar pelas actions.
 "use client";
 
 import { useEffect, useState } from "react";
@@ -20,6 +22,8 @@ import { CircleOff, Image as ImageIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { WidgetSettings } from "@/lib/widgets/types";
 import { sanitizeHttpsUrl } from "@/lib/widgets/image-url";
+import { WIDGET_IMAGE_BASE, widgetImageSrc } from "@/lib/widgets/image-asset";
+import { useSnapshotMode } from "@/components/snapshots/snapshot-mode";
 
 function Placeholder({
   icon: Icon,
@@ -57,7 +61,9 @@ export function ImageWidget({
   // Abre o editor (builder) — clique no card no modo edição.
   onConfigure: () => void;
 }) {
-  const url = sanitizeHttpsUrl(image?.url);
+  const base = useSnapshotMode().imageBase ?? WIDGET_IMAGE_BASE;
+  const url = widgetImageSrc(image?.assetId, base);
+  const legacyLink = !url && Boolean(image?.url);
   const alt = image?.alt?.trim() || title || "Imagem";
   const clickAction = image?.click?.action ?? "none";
   const href = clickAction === "link" ? sanitizeHttpsUrl(image?.click?.href) : null;
@@ -84,7 +90,9 @@ export function ImageWidget({
         icon={ImageIcon}
         text={
           configurable
-            ? "Clique para definir a URL da imagem"
+            ? legacyLink
+              ? "Imagem por link não é mais exibida — clique para enviar o arquivo"
+              : "Clique para enviar uma imagem"
             : "Imagem não configurada"
         }
         clickable={configurable}
@@ -92,7 +100,7 @@ export function ImageWidget({
     ) : (
       <Placeholder
         icon={CircleOff}
-        text="Imagem indisponível — verifique a URL"
+        text="Imagem indisponível — o arquivo foi removido ou você não tem acesso a ele"
         clickable={configurable}
       />
     );
@@ -115,7 +123,6 @@ export function ImageWidget({
       style={{ objectFit: image?.fit ?? "contain" }}
       draggable={false}
       loading="lazy"
-      referrerPolicy="no-referrer"
       onError={() => setFailedUrl(url)}
     />
   );
@@ -169,13 +176,12 @@ export function ImageWidget({
                 aria-label={alt}
                 onClick={() => setLightbox(false)}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element -- URL arbitrária do usuário (ver acima) */}
+                {/* eslint-disable-next-line @next/next/no-img-element -- arquivo da própria origem (ver acima) */}
                 <img
                   src={url}
                   alt={alt}
                   className="max-h-full max-w-full object-contain"
                   draggable={false}
-                  referrerPolicy="no-referrer"
                 />
               </div>,
               document.body

@@ -18,6 +18,9 @@ import type { KanbanWidgetResult } from "@/app/(app)/dashboards/kanban-actions";
 
 export interface SnapshotMode {
   snapshot: boolean;
+  // Base das imagens enviadas do widget Imagem no link público
+  // (/s/<token>/img) — a rota logada /api/widget-images exige sessão.
+  imageBase?: string;
   // Resultado BI/expressões por widget de Tabela Livre, precomputado na page
   // pública sobre o dataset congelado.
   quickTableResults?: Record<string, QuickTableResult>;

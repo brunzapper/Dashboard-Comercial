@@ -170,6 +170,7 @@ import {
   Plus,
   SquareDashedMousePointer,
   Trash2,
+  Upload,
 } from "lucide-react";
 
 import { Accordion } from "@/components/ui/accordion";
@@ -264,6 +265,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { ResizableSheetContent } from "@/components/ui/resizable-sheet-content";
+import { PreferredFieldChipsContext } from "@/components/fields/field-picker";
 import { HelpHint } from "@/components/ui/help-hint";
 import {
   DATE_TRANSFORMS,
@@ -283,6 +285,7 @@ import {
   SHAPE_KIND_LABELS,
   TRANSFORM_LABELS,
   VISUAL_TYPE_LABELS,
+  VISUAL_TYPE_GROUPS,
   HIDDEN_VISUAL_TYPES,
   type Aggregation,
   type CalculatorVariable,
@@ -293,6 +296,7 @@ import {
   type FilterOp,
   type FilterSettings,
   type GridPosition,
+  type WidgetData,
   type ImageClickAction,
   type ImageFit,
   type Metric,
@@ -313,6 +317,16 @@ import {
   type WidgetLinkTarget,
 } from "@/lib/widgets/types";
 import { sanitizeHttpsUrl } from "@/lib/widgets/image-url";
+import { widgetImageSrc } from "@/lib/widgets/image-asset";
+import { RecordSearchCombobox } from "@/components/tarefas/record-search-combobox";
+import { WidgetChart } from "./charts/widget-chart";
+import { previewWidgetDraft } from "@/app/(app)/dashboards/deferred-widget-actions";
+import { supportsDraftPreview } from "@/lib/widgets/draft-preview";
+import { Loader2 } from "lucide-react";
+import {
+  ImagePrepareError,
+  prepareImageForUpload,
+} from "@/lib/widgets/image-compress";
 import { newVarId } from "@/lib/widgets/calculator";
 import { WidgetLinkPicker } from "@/components/dashboards/widget-link-picker";
 import {
@@ -382,7 +396,38 @@ function newQuickId(): string {
   return `qf_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 }
 
-export function WidgetBuilder({
+// Texto do cabeçalho do painel conforme o tipo — "bases, dimensões, métricas…"
+// só vale para widgets de DADOS (auditoria de UX 28/11/2026).
+function builderDescription(t: VisualType): string {
+  switch (t) {
+    case "nota":
+      return "Texto livre do painel. Aceita formatação, cálculos {= … } e links.";
+    case "forma":
+    case "linha_divisoria":
+      return "Elemento visual de apoio. Cores e traço ficam em Aparência.";
+    case "imagem":
+      return "Mostra uma imagem. Informe a URL e como ela se ajusta ao card.";
+    case "calculadora":
+      return "Calculadora de bolso, com variáveis opcionais dos seus campos.";
+    case "filtro":
+      return "Controle de período que filtra os widgets escolhidos abaixo.";
+    case "filtro_campo":
+      return "Controles de campo que filtram os widgets escolhidos abaixo.";
+    case "agenda":
+      return "Calendário de tarefas e anotações, com uma base opcional.";
+    case "kanban":
+      return "Quadro de cards por coluna, a partir de uma base de registros.";
+    case "tree":
+      return "Mapa de nós de um registro (tarefas, comentários, alterações).";
+    case "tabela_editavel":
+      return "Planilha editável dentro do painel, com fórmulas.";
+    default:
+      return "Escolha as bases, dimensões, métricas, filtros e o visual.";
+  }
+}
+
+function WidgetBuilderInner({
+  onCreated,
   dashboardId,
   available,
   widget,
@@ -402,6 +447,10 @@ export function WidgetBuilder({
   onOpenChange,
   onPendingChange,
 }: {
+  // v2.0 (28/11/2026): avisa o wrapper após CRIAR — ele remonta o builder com o
+  // formulário limpo (antes o "Novo widget" reabria com título/tipo/bases do
+  // widget anterior).
+  onCreated?: () => void;
   dashboardId: string;
   available: AvailableField[];
   widget?: Widget;
@@ -448,6 +497,13 @@ export function WidgetBuilder({
   // Campo em edição pelo ⋮ "Configurar campo" (null = criação de novo campo).
   const [editingField, setEditingField] = useState<FieldDefinition | null>(null);
   const [pending, startTransition] = useTransition();
+  const [livePreview, setLivePreview] = useState(false);
+  const [preview, setPreview] = useState<{
+    key: string;
+    data?: WidgetData;
+    message?: string;
+  } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -892,11 +948,48 @@ export function WidgetBuilder({
     widget?.settings?.shape?.link
   );
 
-  // Imagem: URL https, ajuste (object-fit), alt e ação de clique (nada/
-  // lightbox/link personalizado — nunca a URL da própria imagem).
-  const [imageUrl, setImageUrl] = useState<string>(
-    widget?.settings?.image?.url ?? ""
+  // Imagem: arquivo ENVIADO (assetId), ajuste (object-fit), alt e ação de
+  // clique (nada/lightbox/link personalizado). Widget antigo por link (`url`)
+  // segue sem imagem até enviar um arquivo.
+  const [imageAssetId, setImageAssetId] = useState<string>(
+    widget?.settings?.image?.assetId ?? ""
   );
+  const hadLegacyImageUrl = Boolean(widget?.settings?.image?.url);
+  const [imageUploading, setImageUploading] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
+  const [imageUploadNote, setImageUploadNote] = useState<string | null>(null);
+  const imageFileRef = useRef<HTMLInputElement>(null);
+  async function uploadImage(file: File) {
+    setImageUploadError(null);
+    setImageUploadNote(null);
+    setImageUploading(true);
+    try {
+      // Reduz/recodifica no navegador: imagem grande é aceita em vez de recusada.
+      const prepared = await prepareImageForUpload(file);
+      const body = new FormData();
+      body.set("file", prepared.file);
+      body.set("dashboardId", dashboardId);
+      const res = await fetch("/api/widget-images", { method: "POST", body });
+      const out = (await res.json().catch(() => ({}))) as {
+        id?: string;
+        error?: string;
+      };
+      if (!res.ok || !out.id) {
+        setImageUploadError(out.error ?? "Não foi possível enviar a imagem.");
+        return;
+      }
+      setImageAssetId(out.id);
+      setImageUploadNote(prepared.note);
+    } catch (e) {
+      setImageUploadError(
+        e instanceof ImagePrepareError
+          ? e.message
+          : "Falha de rede ao enviar a imagem."
+      );
+    } finally {
+      setImageUploading(false);
+    }
+  }
   const [imageFit, setImageFit] = useState<ImageFit>(
     widget?.settings?.image?.fit ?? "contain"
   );
@@ -929,7 +1022,6 @@ export function WidgetBuilder({
   const [tabId, setTabId] = useState<string>(
     widget?.settings?.tab ?? activeTabId ?? ""
   );
-
   function toggleSource(key: SourceKey) {
     setSources((prev) =>
       prev.includes(key) ? prev.filter((s) => s !== key) : [...prev, key]
@@ -1384,7 +1476,18 @@ export function WidgetBuilder({
     Object.keys(VISUAL_TYPE_LABELS) as VisualType[]
   )
     .filter((v) => !HIDDEN_VISUAL_TYPES.has(v))
-    .map((v) => ({ value: v, label: VISUAL_TYPE_LABELS[v] }));
+    .map((v) => ({
+      value: v,
+      label: VISUAL_TYPE_LABELS[v],
+      group: VISUAL_TYPE_GROUPS[v],
+    }))
+    // Ordem por grupo (Gráficos → Números → Layout → Filtros → Avançados),
+    // preservando a ordem original dentro de cada um (sort estável).
+    .sort(
+      (a, b) =>
+        VISUAL_GROUP_ORDER.indexOf(a.group) -
+        VISUAL_GROUP_ORDER.indexOf(b.group)
+    );
   // Só os formatos de data curados aparecem (day/week/month legados ficam fora).
   const transformOptions: ComboboxOption[] = DATE_TRANSFORMS.map((t) => ({
     value: t,
@@ -1692,11 +1795,27 @@ export function WidgetBuilder({
   // fallback já calculada) ao shell — que pré-cria o widget em segundo plano e
   // deixa o usuário clicar no canvas para posicioná-lo. Edição (ou instância
   // sem onRequestPlacement) segue salvando direto.
-  function commit(input: Omit<WidgetInput, "grid_position">) {
+  function commit(rawInput: Omit<WidgetInput, "grid_position">) {
+    // Tree sem chave de mapa digitada: o `save` (também montador PURO da
+    // prévia) deixa um sentinela, e a chave é sorteada só aqui — no gravar.
+    const input =
+      rawInput.settings?.tree?.mapKey === TREE_MAP_KEY_PENDING
+        ? {
+            ...rawInput,
+            settings: {
+              ...rawInput.settings,
+              tree: {
+                ...rawInput.settings.tree,
+                mapKey: newTreeMapKey(),
+              },
+            },
+          }
+        : rawInput;
     const { w, h } = DEFAULT_WIDGET_SIZE[visualType];
     if (!widget && onRequestPlacement) {
       setOpen(false);
       onRequestPlacement({ ...input, grid_position: newWidgetPosition(w, h) });
+      onCreated?.();
       return;
     }
     // EDIÇÃO: fecha o painel imediatamente — o card mostra o overlay de
@@ -1713,7 +1832,10 @@ export function WidgetBuilder({
               grid_position: newWidgetPosition(w, h),
             });
         if (res.ok) {
-          if (!widget) setOpen(false);
+          if (!widget) {
+            setOpen(false);
+            onCreated?.();
+          }
         } else {
           setError(res.message ?? "Falha ao salvar.");
           if (widget) setOpen(true);
@@ -1725,7 +1847,19 @@ export function WidgetBuilder({
     });
   }
 
-  function save() {
+  // U4/B2 (auditoria 28/11/2026): `save` também é o MONTADOR do rascunho da
+  // prévia ao vivo — com `previewSink` ele roda as MESMAS validações e
+  // montagens, mas entrega o input à prévia em vez de gravar, sem tocar no
+  // erro do formulário. Uma montagem só: a prévia nunca diverge do save.
+  const setErrorOuter = setError;
+  const commitOuter = commit;
+  function save(
+    previewSink?: (input: Omit<WidgetInput, "grid_position">) => void
+  ) {
+    const setError = previewSink
+      ? (_message: string | null) => {}
+      : setErrorOuter;
+    const commit = previewSink ?? commitOuter;
     setError(null);
 
     // Aba do widget (dashboards com abas): mesclada em settings de todos os tipos.
@@ -2040,12 +2174,11 @@ export function WidgetBuilder({
       return;
     }
 
-    // Imagem: valida as URLs aqui (feedback imediato) — as actions re-saneiam
-    // na escrita e o image-widget re-valida no render (viewer público).
+    // Imagem: valida o link do clique aqui (feedback imediato) — as actions
+    // re-saneiam na escrita e o image-widget só monta src de um UUID.
     if (visualType === "imagem") {
-      const url = sanitizeHttpsUrl(imageUrl);
-      if (imageUrl.trim() && !url) {
-        setError("URL da imagem inválida — use um link https:// direto.");
+      if (imageUploading) {
+        setError("Aguarde o envio da imagem terminar.");
         return;
       }
       const href = sanitizeHttpsUrl(imageHref);
@@ -2064,7 +2197,7 @@ export function WidgetBuilder({
         settings: {
           ...(widget?.settings ?? {}),
           image: {
-            url: url ?? undefined,
+            assetId: imageAssetId || undefined,
             fit: imageFit,
             alt: imageAlt.trim() || undefined,
             click:
@@ -2245,8 +2378,7 @@ export function WidgetBuilder({
         ...(treeSource === "livre"
           ? {
               mapKey:
-                normalizeMapKey(treeMapKey) ??
-                `mapa-${Math.random().toString(36).slice(2, 8)}`,
+                normalizeMapKey(treeMapKey) ?? TREE_MAP_KEY_PENDING,
             }
           : {}),
         // Lista vazia = TODOS (a ausência da chave é o "sem filtro"), então
@@ -2465,20 +2597,62 @@ export function WidgetBuilder({
     commit(input);
   }
 
+  // ---- Prévia ao vivo (U4/B2) ----
+  // Opt-in (consulta os dados a cada mudança, como um widget). O rascunho sai
+  // do MESMO `save` (previewSink); inválido = sem prévia, com aviso.
+  const previewable = supportsDraftPreview(
+    visualType,
+    isRecordList ? { rowMode: "records" } : undefined
+  );
+  const draftHolder: { input: Omit<WidgetInput, "grid_position"> | null } = {
+    input: null,
+  };
+  if (open && livePreview && previewable) {
+    save((input) => {
+      draftHolder.input = input;
+    });
+  }
+  const draftInput = draftHolder.input;
+  const draftKey = draftInput ? JSON.stringify(draftInput) : "";
+  const widgetIdForPreview = widget?.id ?? null;
+  useEffect(() => {
+    if (!draftKey) return;
+    let cancelled = false;
+    const t = window.setTimeout(async () => {
+      setPreviewLoading(true);
+      const res = await previewWidgetDraft(
+        dashboardId,
+        JSON.parse(draftKey),
+        window.location.search,
+        widgetIdForPreview
+      );
+      if (cancelled) return;
+      setPreviewLoading(false);
+      setPreview(
+        res.ok
+          ? { key: draftKey, data: res.data }
+          : { key: draftKey, message: res.message }
+      );
+    }, 700);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [draftKey, dashboardId, widgetIdForPreview]);
+
   return (
+    <PreferredFieldChipsContext.Provider value={sources}>
     <Sheet open={open} onOpenChange={setOpen}>
       {trigger ? <SheetTrigger asChild>{trigger}</SheetTrigger> : null}
       <ResizableSheetContent
         storageKey="widget-builder-width"
         defaultWidth={512}
         minWidth={360}
-        className="bg-muted overflow-y-auto"
+        className="overflow-y-auto"
       >
         <SheetHeader>
           <SheetTitle>{widget ? "Editar widget" : "Novo widget"}</SheetTitle>
-          <SheetDescription>
-            Escolha as bases, dimensões, métricas, filtros e o visual.
-          </SheetDescription>
+          <SheetDescription>{builderDescription(visualType)}</SheetDescription>
         </SheetHeader>
 
         <div className="flex flex-col gap-5 px-4 pb-6">
@@ -2505,7 +2679,19 @@ export function WidgetBuilder({
             <Combobox
               options={visualOptions}
               value={visualType}
-              onValueChange={(v) => setVisualType(v as VisualType)}
+              onValueChange={(v) => {
+                setVisualType(v as VisualType);
+                // v2.0 (28/11/2026): um Filtro de período NOVO herda o período
+                // da barra global (?periodo=) em vez de "Todo o período" — antes
+                // o widget recém-criado sobrescrevia a barra com outro período
+                // e os números mudavam sem aviso.
+                if (v === "filtro" && !widget && !filterPreset) {
+                  const cur = new URLSearchParams(window.location.search).get(
+                    "periodo"
+                  );
+                  if (cur && cur in PERIOD_PRESETS) setFilterPreset(cur);
+                }
+              }}
               aria-label="Visual"
             />
           </div>
@@ -3536,23 +3722,66 @@ export function WidgetBuilder({
             </>
           ) : null}
 
-          {/* Config da Imagem: URL https, ajuste, alt e ação de clique. */}
+          {/* Config da Imagem: arquivo enviado, ajuste, alt e ação de clique. */}
           {visualType === "imagem" ? (
             <>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="image-url">URL da imagem</Label>
-                <Input
-                  id="image-url"
-                  value={imageUrl}
-                  onChange={(e) => setImageUrl(e.target.value)}
-                  placeholder="https://exemplo.com/logo.png"
-                  inputMode="url"
-                  spellCheck={false}
+                <Label>Imagem</Label>
+                <input
+                  ref={imageFileRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (f) void uploadImage(f);
+                  }}
                 />
+                {imageAssetId ? (
+                  <div className="bg-muted/40 flex h-28 items-center justify-center overflow-hidden rounded-md border">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- arquivo da própria origem */}
+                    <img
+                      src={widgetImageSrc(imageAssetId) ?? undefined}
+                      alt="Prévia da imagem enviada"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  </div>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-fit"
+                  disabled={imageUploading}
+                  onClick={() => imageFileRef.current?.click()}
+                >
+                  <Upload className="size-4" />
+                  {imageUploading
+                    ? "Enviando…"
+                    : imageAssetId
+                      ? "Trocar imagem"
+                      : "Enviar imagem"}
+                </Button>
+                {imageUploadError ? (
+                  <p role="alert" className="text-destructive text-xs">
+                    {imageUploadError}
+                  </p>
+                ) : null}
+                {hadLegacyImageUrl && !imageAssetId ? (
+                  <p className="text-warning text-xs">
+                    Este widget usava uma imagem por link, que não é mais
+                    exibida. Envie o arquivo para substituí-la.
+                  </p>
+                ) : null}
                 <p className="text-muted-foreground text-xs">
-                  Link https:// direto para a imagem (png, jpg, webp, gif,
-                  svg…). PNG com fundo transparente aparece sem card por trás.
+                  Qualquer imagem comum (PNG, JPG, WebP, GIF, SVG…): arquivos
+                  grandes são reduzidos automaticamente. PNG com fundo
+                  transparente aparece sem card por trás.
                 </p>
+                {imageUploadNote ? (
+                  <p className="text-muted-foreground text-xs">{imageUploadNote}</p>
+                ) : null}
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label>Ajuste no card</Label>
@@ -3655,6 +3884,66 @@ export function WidgetBuilder({
             />
           ) : null}
 
+          {previewable ? (
+            <div className="flex flex-col gap-2 rounded-md border p-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium">Prévia</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={livePreview ? "secondary" : "outline"}
+                  className="h-7 text-xs"
+                  aria-pressed={livePreview}
+                  onClick={() => setLivePreview((v) => !v)}
+                >
+                  {livePreview ? "Desligar prévia" : "Ver prévia ao vivo"}
+                </Button>
+              </div>
+              {livePreview ? (
+                <>
+                  <div className="relative h-56 overflow-hidden rounded border">
+                    {!draftKey ? (
+                      <p className="text-muted-foreground flex h-full items-center justify-center p-3 text-center text-xs">
+                        Complete a configuração (base, métrica ou dimensão)
+                        para ver a prévia.
+                      </p>
+                    ) : preview?.message ? (
+                      <p className="text-muted-foreground flex h-full items-center justify-center p-3 text-center text-xs">
+                        {preview.message}
+                      </p>
+                    ) : preview?.data ? (
+                      <WidgetChart
+                        visualType={visualType}
+                        data={preview.data}
+                        appearance={draftInput?.settings?.appearance}
+                        metricsConfig={draftInput?.metrics ?? []}
+                      />
+                    ) : (
+                      <p className="text-muted-foreground flex h-full items-center justify-center text-xs">
+                        Calculando…
+                      </p>
+                    )}
+                    {previewLoading ? (
+                      <Loader2
+                        className="text-muted-foreground absolute top-1.5 right-1.5 size-4 animate-spin"
+                        aria-label="Atualizando a prévia"
+                      />
+                    ) : null}
+                  </div>
+                  <p className="text-muted-foreground text-xs">
+                    Com o período e os filtros do painel. Nada é gravado até
+                    você salvar.
+                  </p>
+                </>
+              ) : (
+                <p className="text-muted-foreground text-xs">
+                  Mostra o resultado enquanto você monta, sem salvar (consulta
+                  os dados a cada mudança).
+                </p>
+              )}
+            </div>
+          ) : null}
+
           {/* Bloco de dados em seções recolhíveis. O badge resume o que está
               configurado, visível mesmo com a seção fechada. Todas abrem
               recolhidas; o usuário expande sob demanda. */}
@@ -3675,7 +3964,7 @@ export function WidgetBuilder({
             value="fontes"
             title="Bases de dados"
             badge={
-              sources.length === 0 ? "Todas" : `${sources.length} selecionada(s)`
+              sources.length === 0 ? "Todas" : sources.length === 1 ? "1 selecionada" : `${sources.length} selecionadas`
             }
           >
             <p className="text-muted-foreground text-xs">
@@ -3760,6 +4049,10 @@ export function WidgetBuilder({
             ) : null}
           </BuilderSection>
 
+          {/* 28/11/2026: Dimensões e Métricas não se aplicam à Tree (mostrava
+              seções que não fazem nada). */}
+          {!isTreeWidget ? (
+          <>
           {/* Dimensões (no modo lista, definem também as colunas exibidas) */}
           <BuilderSection
             value="dimensoes"
@@ -3874,9 +4167,37 @@ export function WidgetBuilder({
             title="Métricas"
             badge={metrics.length > 0 ? String(metrics.length) : null}
           >
-            {metrics.map((m, i) => (
+            {metrics.map((m, i) => {
+              // 28/11/2026 (U3): métrica de uma base que NÃO está no widget
+              // calculava "—" sem explicação. Avisa e oferece incluir a base.
+              const fSource = available.find((a) => a.field === m.field)?.source;
+              const baseMismatch =
+                fSource && sources.length > 0 && !sources.includes(fSource)
+                  ? fSource
+                  : null;
+              return (
+              <div key={i} className="flex flex-col gap-1">
+              {baseMismatch ? (
+                <p
+                  role="alert"
+                  className="text-foreground bg-warning/15 border-warning/40 flex flex-wrap items-center gap-2 rounded-md border px-2 py-1.5 text-xs"
+                >
+                  <span>
+                    Esta métrica é da base{" "}
+                    <strong>{sourceLabels[baseMismatch] ?? baseMismatch}</strong>,
+                    que não está no widget — o resultado ficará vazio (—).
+                  </span>
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() => setSources((prev) => [...prev, baseMismatch])}
+                  >
+                    Incluir a base no widget
+                  </button>
+                </p>
+              ) : null}
               <MetricRow
-                key={i}
+
                 metric={m}
                 metricOptions={organizeFields(metricOptions)}
                 fieldChips={metricChips}
@@ -3979,7 +4300,9 @@ export function WidgetBuilder({
                   setMetrics((prev) => prev.filter((_, j) => j !== i))
                 }
               />
-            ))}
+              </div>
+              );
+            })}
             <Button
               type="button"
               variant="outline"
@@ -3992,6 +4315,8 @@ export function WidgetBuilder({
               <Plus className="size-4" /> Adicionar métrica
             </Button>
           </BuilderSection>
+          </>
+          ) : null}
 
           {/* Filtros (fixos do widget + barra de busca + filtros rápidos) */}
           <BuilderSection
@@ -4445,14 +4770,17 @@ export function WidgetBuilder({
                   <p className="text-muted-foreground text-xs">
                     Deixe vazio para a árvore seguir o registro em foco no
                     painel — o clique numa tabela com &quot;Clique na linha →
-                    Uma funcionalidade → Tree&quot;. Com um id aqui, o widget
-                    mostra sempre esse registro e ignora o clique.
+                    Uma funcionalidade → Tree&quot;. Escolhendo um registro
+                    aqui, o widget mostra sempre ele e ignora o clique; na
+                    maioria dos casos o ideal é deixar vazio.
                   </p>
-                  <Input
-                    value={treeRecordId}
-                    onChange={(e) => setTreeRecordId(e.target.value)}
-                    placeholder="id do registro (vazio = segue o clique)"
-                    aria-label="Registro fixo da Tree"
+                  <RecordSearchCombobox
+                    name="tree_record"
+                    defaultId={treeRecordId.trim() || null}
+                    defaultLabel="Registro selecionado"
+                    onChange={(id) => setTreeRecordId(id ?? "")}
+                    placeholder="Seguir o registro clicado na tabela"
+                    removeLabel="Voltar a seguir o clique"
                   />
                 </>
               ) : (
@@ -4586,7 +4914,10 @@ export function WidgetBuilder({
                         )
                       }
                     />
-                    {TREE_NODE_KIND_LABELS[k]}
+                    {/* 28/11/2026: "occurrence" e "task" têm o MESMO rótulo (Tarefa)
+                        — duas caixas iguais. Aqui, só no filtro, a ocorrência é
+                        "Tarefa da sequência". */}
+                    {k === "occurrence" ? "Tarefa da sequência" : TREE_NODE_KIND_LABELS[k]}
                   </label>
                 ))}
               </div>
@@ -4681,13 +5012,19 @@ export function WidgetBuilder({
 
           {error ? <p className="text-destructive text-sm">{error}</p> : null}
 
-          <Button onClick={save} disabled={pending}>
+          <Button onClick={() => save()} disabled={pending}>
             {pending
               ? "Salvando..."
               : !widget && onRequestPlacement
-                ? "Posicionar"
+                ? "Criar widget"
                 : "Salvar widget"}
           </Button>
+          {!widget && onRequestPlacement ? (
+            <p className="text-muted-foreground -mt-3 text-center text-xs">
+              Depois de criar, clique no painel para posicionar (Esc posiciona
+              automaticamente).
+            </p>
+          ) : null}
         </div>
       </ResizableSheetContent>
 
@@ -4785,5 +5122,36 @@ export function WidgetBuilder({
         </Sheet>
       ) : null}
     </Sheet>
+    </PreferredFieldChipsContext.Provider>
+  );
+}
+
+// Wrapper: remonta o builder após cada CRIAÇÃO para o próximo "Novo widget"
+// abrir com o formulário limpo (título, tipo e bases do widget anterior não
+// vazam mais — auditoria de UX 28/11/2026, F3).
+type WidgetBuilderProps = React.ComponentProps<typeof WidgetBuilderInner>;
+// Ordem dos grupos do seletor Visual (B3, auditoria 28/11/2026).
+const VISUAL_GROUP_ORDER = [
+  "Gráficos",
+  "Números e tabelas",
+  "Elementos de layout",
+  "Filtros",
+  "Avançados",
+];
+
+// Sentinela da chave de mapa livre da Tree (ver commit).
+const TREE_MAP_KEY_PENDING = "__pending_map_key__";
+function newTreeMapKey(): string {
+  return `mapa-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function WidgetBuilder(props: Omit<WidgetBuilderProps, "onCreated">) {
+  const [gen, setGen] = useState(0);
+  return (
+    <WidgetBuilderInner
+      key={`${gen}:${props.widget ? "edit" : (props.activeTabId ?? "")}`}
+      {...props}
+      onCreated={() => setGen((g) => g + 1)}
+    />
   );
 }

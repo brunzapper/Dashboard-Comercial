@@ -17,6 +17,7 @@ export default async function NovasBasesSyncPage() {
   await requireRole("admin");
   return (
     <div className="flex flex-col gap-6">
+      <BackLink fallback="/registros" fallbackLabel="Registros" className="-ml-2 self-start" />
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold">Novas bases de Sync</h1>
@@ -26,7 +27,6 @@ export default async function NovasBasesSyncPage() {
             aprovação cria a Base e começa a importar registros e atividades.
           </p>
         </div>
-        <BackLink fallback="/registros" fallbackLabel="Registros" />
       </div>
       <SyncBasesTriage />
     </div>

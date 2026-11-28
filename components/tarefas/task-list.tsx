@@ -32,7 +32,7 @@
 // invariante 25 — e divergiria no primeiro tratamento de erro novo.
 "use client";
 
-import { useState, useTransition } from "react";
+import { Fragment, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Globe, Trash2 } from "lucide-react";
 
@@ -48,6 +48,11 @@ import {
 } from "@/lib/tasks/actions";
 import { emitDataChanged } from "@/lib/tasks/events";
 import { classifyDue, DUE_STATUS_LABELS } from "@/lib/tasks/alerts";
+import {
+  countDueGroups,
+  DUE_GROUP_LABELS,
+  dueGroupOf,
+} from "@/lib/tasks/due-groups";
 import { DEFAULT_DATE_FORMAT, formatDateValue } from "@/lib/widgets/format";
 import { occurrenceLabel } from "@/lib/series/types";
 import { TaskSheet, type TaskFormContext } from "./task-sheet";
@@ -361,11 +366,15 @@ export function TaskList({
   selection,
   allState,
   onToggleAll,
+  groupByDue = false,
 }: {
   tasks: TaskRow[];
   ctx: TaskFormContext;
   responsibleLabels?: Record<string, string>;
   emptyMessage?: string;
+  /** v1.3 (28/11/2026): cabeçalhos por prazo (Atrasadas · Hoje · …). Supõe a
+   *  lista ordenada como a do servidor (grupos consecutivos). */
+  groupByDue?: boolean;
   /** v1.2: liga a seleção múltipla. Ausente = lista de sempre. */
   selection?: TaskListSelection;
   /** Tri-estado do "selecionar todas" — só faz sentido com `selection`. */
@@ -375,6 +384,7 @@ export function TaskList({
   if (tasks.length === 0) {
     return <p className="text-muted-foreground text-sm">{emptyMessage}</p>;
   }
+  const groupCounts = groupByDue ? countDueGroups(tasks) : null;
   return (
     <div className="flex flex-col gap-1.5">
       {selection && onToggleAll ? (
@@ -387,17 +397,38 @@ export function TaskList({
           Selecionar todas ({tasks.length})
         </label>
       ) : null}
-      {tasks.map((t) => (
-        <TaskListItem
-          key={t.id}
-          task={t}
-          ctx={ctx}
-          selection={selection}
-          responsibleLabel={
-            t.responsible_id ? (responsibleLabels[t.responsible_id] ?? null) : null
-          }
-        />
-      ))}
+      {tasks.map((t, i) => {
+        const g = groupByDue ? dueGroupOf(t) : null;
+        const showHeading =
+          g !== null && (i === 0 || dueGroupOf(tasks[i - 1]) !== g);
+        return (
+          <Fragment key={t.id}>
+            {showHeading && g ? (
+              <h3
+                className={cn(
+                  "text-muted-foreground mt-2 flex items-center gap-2 px-1 text-xs font-semibold tracking-wide uppercase first:mt-0",
+                  g === "atrasadas" && "text-destructive"
+                )}
+              >
+                {DUE_GROUP_LABELS[g]}
+                <span className="bg-muted text-foreground rounded-full px-1.5 py-0.5 font-normal normal-case">
+                  {groupCounts?.[g] ?? 0}
+                </span>
+              </h3>
+            ) : null}
+            <TaskListItem
+              task={t}
+              ctx={ctx}
+              selection={selection}
+              responsibleLabel={
+                t.responsible_id
+                  ? (responsibleLabels[t.responsible_id] ?? null)
+                  : null
+              }
+            />
+          </Fragment>
+        );
+      })}
     </div>
   );
 }

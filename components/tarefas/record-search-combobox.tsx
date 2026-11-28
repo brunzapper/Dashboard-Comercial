@@ -29,11 +29,19 @@ export function RecordSearchCombobox({
   defaultId,
   defaultLabel,
   disabled,
+  onChange,
+  placeholder = "Vincular a um registro...",
+  removeLabel = "Remover vínculo",
 }: {
   name: string;
   defaultId: string | null;
   defaultLabel: string | null;
   disabled?: boolean;
+  // Uso controlado (ex.: construtor de widget): avisa a escolha/remoção sem
+  // depender do <input hidden> de formulário.
+  onChange?: (id: string | null) => void;
+  placeholder?: string;
+  removeLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -67,7 +75,7 @@ export function RecordSearchCombobox({
             className="justify-between font-normal"
           >
             <span className="truncate">
-              {selected ? selected.label : "Vincular a um registro..."}
+              {selected ? selected.label : placeholder}
             </span>
             <ChevronsUpDown className="size-4 opacity-50" />
           </Button>
@@ -89,10 +97,11 @@ export function RecordSearchCombobox({
                     value="__none__"
                     onSelect={() => {
                       setSelected(null);
+                      onChange?.(null);
                       setOpen(false);
                     }}
                   >
-                    <span className="text-muted-foreground">Remover vínculo</span>
+                    <span className="text-muted-foreground">{removeLabel}</span>
                   </CommandItem>
                 ) : null}
                 {results.map((rec) => (
@@ -101,6 +110,7 @@ export function RecordSearchCombobox({
                     value={rec.id}
                     onSelect={() => {
                       setSelected(rec);
+                      onChange?.(rec.id);
                       setOpen(false);
                     }}
                   >

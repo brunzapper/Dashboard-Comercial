@@ -113,6 +113,7 @@ import { fieldLabel, type AvailableField } from "@/lib/widgets/fields";
 import type { ComboboxOption } from "@/components/ui/combobox";
 import { ConditionalFormatSection } from "@/components/dashboards/conditional-format-section";
 import {
+  effectiveDataLabels,
   orderCategories,
   recordListMetricKey,
   topWithOther,
@@ -205,6 +206,24 @@ export function WidgetAppearanceSheet({
     widget.settings?.quickTable?.goals ?? {}
   );
   const qtHasGoals = (widget.settings?.quickTable?.columns ?? []).some((c) => c.kind === "goal");
+
+  // U13 (auditoria 28/11/2026): o painel pede "Aplicar" — diz quando há
+  // alteração pendente e pergunta antes de descartar ao fechar. O sheet
+  // remonta a cada abertura (key com nonce), então o estado inicial é o gravado.
+  const snapshot = JSON.stringify([
+    ap, kap, aap, tpres, tcanvas, ttypo, tcard, qtDisplayOn, qtDisplay, qtGoals,
+  ]);
+  const [initialSnapshot] = useState(snapshot);
+  const dirty = snapshot !== initialSnapshot;
+  const requestOpenChange = (next: boolean) => {
+    if (
+      !next &&
+      dirty &&
+      !window.confirm("Descartar as alterações de aparência deste widget?")
+    )
+      return;
+    onOpenChange(next);
+  };
 
   const vt = widget.visual_type;
   const isTree = vt === "tree";
@@ -438,7 +457,7 @@ export function WidgetAppearanceSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={requestOpenChange}>
       <ResizableSheetContent
         storageKey="panel-w:widget-appearance"
         defaultWidth={448}
@@ -1808,7 +1827,14 @@ export function WidgetAppearanceSheet({
           ) : null}
           </Accordion>
 
-          <Button onClick={save}>Aplicar</Button>
+          <div className="bg-background/95 sticky bottom-0 -mx-4 flex items-center gap-3 border-t px-4 py-3 backdrop-blur">
+            <Button onClick={save} disabled={!dirty}>
+              Aplicar
+            </Button>
+            <span className="text-muted-foreground text-xs" role="status">
+              {dirty ? "Alterações não aplicadas" : "Nada a aplicar"}
+            </span>
+          </div>
         </div>
       </ResizableSheetContent>
     </Sheet>
@@ -1829,7 +1855,7 @@ function DataLabelsSection({
   ap: AppearanceSettings;
   patch: (p: Partial<AppearanceSettings>) => void;
 }) {
-  const dl = ap.dataLabels;
+  const dl = effectiveDataLabels(vt, ap.dataLabels);
   const isBar = vt === "barra" || vt === "barra_horizontal";
   // Modo "total" (só barras): um único rótulo com a SOMA da barra empilhada;
   // a posição é ignorada nele (a soma fica sempre fora da pilha).

@@ -266,6 +266,13 @@ export function MappingsAiSheet({
         <Sparkles className="size-4" />
         Classificar com IA
       </Button>
+      {/* 28/11/2026: o motivo do botão apagado só existia no tooltip (que não
+          aparece em botão desabilitado) — agora fica escrito ao lado. */}
+      {pendingCount === 0 ? (
+        <span className="text-muted-foreground text-xs">
+          Sem valores pendentes para classificar.
+        </span>
+      ) : null}
       <SheetContent className="flex flex-col overflow-y-auto sm:max-w-2xl">
         <SheetHeader>
           <SheetTitle>Classificar {domainLabel.toLowerCase()} com IA</SheetTitle>

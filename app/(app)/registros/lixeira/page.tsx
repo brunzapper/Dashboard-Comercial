@@ -99,6 +99,7 @@ export default async function LixeiraPage() {
 
   return (
     <div className="flex flex-col gap-4">
+      <BackLink fallback="/registros" fallbackLabel="Registros" className="-ml-2 self-start" />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-2xl font-semibold">Lixeira</h1>
@@ -107,7 +108,6 @@ export default async function LixeiraPage() {
             depois são excluídos definitivamente.
           </p>
         </div>
-        <BackLink fallback="/registros" fallbackLabel="Registros" />
       </div>
       <TrashTable items={items} />
     </div>

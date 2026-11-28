@@ -112,7 +112,7 @@ export default async function ConfiguracoesLayout({
 
   return (
     <div className="flex flex-col gap-4">
-      <BackLink fallback="/" fallbackLabel="Workspace" className="-ml-2 self-start" />
+      <BackLink fallback="/" fallbackLabel="Painéis" className="-ml-2 self-start" />
       <h1 className="text-2xl font-semibold">Configurações</h1>
       {/* v1.8 (10/10/2026): menu vertical agrupado (coluna de 186px) no
           lugar da tira de abas que quebrava em duas linhas. */}

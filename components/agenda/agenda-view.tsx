@@ -100,6 +100,9 @@ export interface AgendaDragPayload {
 
 // Altura da célula por densidade (px) — preset seguro, não px livre (a grade
 // de 6 semanas precisa de linhas uniformes).
+// Itens visíveis por dia no mês antes do "+N mais" (O2, auditoria 28/11/2026).
+const MAX_DAY_ITEMS = 3;
+
 const DENSITY_HEIGHTS = {
   compact: { compacta: 72, normal: 92, espacosa: 120 },
   full: { compacta: 96, normal: 128, espacosa: 168 },
@@ -442,6 +445,19 @@ export function AgendaView({
     Map<string, { toDate: string }>
   >(new Map());
   const [dropDay, setDropDay] = useState<string | null>(null);
+  // O2 (auditoria 28/11/2026): a célula do mês mostra até MAX_DAY_ITEMS e um
+  // "+N mais" expande o dia — antes cada célula rolava por dentro (setas de
+  // ~8 px) e a maior parte dos itens ficava escondida sem pista.
+  const [expandedDays, setExpandedDays] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const toggleDayExpanded = (day: string) =>
+    setExpandedDays((prev) => {
+      const next = new Set(prev);
+      if (next.has(day)) next.delete(day);
+      else next.add(day);
+      return next;
+    });
   const [moveError, setMoveError] = useState<string | null>(null);
 
   const byDay = useMemo(() => {
@@ -630,7 +646,12 @@ export function AgendaView({
             </div>
           ))}
           {weeks.flat().map((day, i) => {
-            const items = byDay.get(day) ?? [];
+            const allItems = byDay.get(day) ?? [];
+            const dayExpanded = view === "week" || expandedDays.has(day);
+            const items = dayExpanded
+              ? allItems
+              : allItems.slice(0, MAX_DAY_ITEMS);
+            const hiddenCount = allItems.length - items.length;
             const inMonth =
               view === "week" || monthOf(day) === monthOf(anchor);
             const isToday = day === today;
@@ -741,6 +762,23 @@ export function AgendaView({
                       />
                     )
                   )}
+                  {hiddenCount > 0 ? (
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-foreground hover:bg-accent min-h-6 rounded px-1 text-left text-xs font-medium"
+                      onClick={() => toggleDayExpanded(day)}
+                    >
+                      +{hiddenCount} mais
+                    </button>
+                  ) : view === "month" && expandedDays.has(day) && allItems.length > MAX_DAY_ITEMS ? (
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-foreground hover:bg-accent min-h-6 rounded px-1 text-left text-xs font-medium"
+                      onClick={() => toggleDayExpanded(day)}
+                    >
+                      Mostrar menos
+                    </button>
+                  ) : null}
                 </div>
               </div>
             );

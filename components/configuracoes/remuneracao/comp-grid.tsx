@@ -481,7 +481,9 @@ function FactorSubHeader(props: { columns: FactorGridColumn[] }) {
       {props.columns.map((c, i) => (
         <TableHead
           key={c}
-          className={`${i === 0 ? "border-l " : ""}text-right text-xs`}
+          // M2: largura mínima — o cabeçalho nunca é cortado ("Valo…") quando a
+          // tabela cabe só com rolagem horizontal.
+          className={`${i === 0 ? "border-l " : ""}min-w-24 text-right text-xs`}
           title={COLUMN_TITLES[c]}
         >
           {FACTOR_GRID_COLUMN_LABELS[c]}

@@ -1187,7 +1187,22 @@ contato de um lead alheio.
 | 0154 | tasks_read_only | `tasks.read_only boolean not null default false` + trigger `trg_tasks_read_only` (`enforce_tasks_read_only`, BEFORE UPDATE OR DELETE): usuário autenticado (`auth.uid()` não nulo) não altera nem exclui tarefa com `read_only` — é a atividade CONCLUÍDA que nasceu no Bitrix, importada pela leitura de volta/descoberta. Service role passa; exclusão em CASCATA (purga de registro) passa por `pg_trigger_depth() > 1`. O cursor da descoberta vive em `sync_config` (`bitrix_activity_discovery`), sem tabela nova. **Não recria as RPCs de widget** |
 | 0155 | bitrix_spa_sources | Processos Inteligentes do Bitrix como Bases: `data_sources.bitrix_entity_type_id` (+ único parcial por org), `bitrix_spa_config`, `bitrix_spa_loaded_at`; tabela `sync_source_requests` (triagem: solicitar → ajustar → aprovar; RLS admin da org); `data_sources.bitrix_activity_owner`, `bitrix_task_queue.owner_entity` e `bitrix_writeback_queue.entity` passam a aceitar `dynamic_<id>`. Nenhuma coluna nova em `records` (item SPA usa `source_id` prefixado `<tipo>:<id>`). **Não recria as RPCs de widget** |
 | 0156 | source_fields | ESQUEMA POR BASE: tabela `source_fields` (`core:<coluna>` = perfil do núcleo; `custom:<key>`; rótulo/ordem/visibilidade por Base; origem e ciclo de vida) com RLS da org (escrita `manage_field_definitions`) e BACKFILL idempotente (`applies_to` declarado ∪ chaves preenchidas ∪ núcleo preenchido; `calculado_agg` fora; campo "global" sem dado na Base NÃO entra). Triggers `_source_fields_from_def`/`_source_fields_for_new_source` mantêm o lado custom; `options` guarda as fases declaradas; `source_field_fill` dá o % preenchido. `registros_populated_refs` recriada (corpo da 0121) contando `closed` só quando TRUE. Resolvedor `lib/records/base-schema.ts`; sem a tabela o app cai no legado. **Não recria as RPCs de widget** |
+| 0157 | widget_images | Imagens ENVIADAS do widget Imagem: tabela `widget_images` (RLS por org; insert exige `auth_board_editable`) + bucket privado `widget-images` (2 MiB; png/jpg/webp/gif). Substitui a URL externa; `settings.image.assetId`. **Não recria as RPCs de widget** |
 
+
+### 0157 — Imagens enviadas do widget Imagem
+
+- `widget_images`: id (UUID imutável = versão do arquivo), organização,
+  dashboard de origem (`on delete set null`), `object_path` único, `mime_type`
+  (png/jpeg/webp/gif — SVG fora), `byte_size` (até 2 MiB), autor. RLS: leitura
+  por org (`auth_org_ids()`); insert só em nome próprio, na org do board e com
+  `auth_board_editable`; delete só do autor. Sem policy `anon`.
+- Bucket PRIVADO `widget-images` (2 MiB, mesmos mimes). Path
+  `org/usuário/dashboard/uuid.ext`; leitura exige a linha de `widget_images`.
+- O widget guarda `settings.image.assetId`. Servido por
+  `/api/widget-images/<id>` (logado) e `/s/<token>/img/<id>` (service role,
+  valida o token e a referência no `config` congelado). **Não recria as RPCs de
+  widget.** Órfãos não são coletados automaticamente.
 
 ### 0145 — Miniaturas persistentes de dashboards
 

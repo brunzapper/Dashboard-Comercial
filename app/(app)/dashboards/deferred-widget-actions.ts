@@ -34,14 +34,21 @@ import {
   createTaskLimiter,
   WIDGET_TASK_CONCURRENCY,
 } from "@/lib/widgets/task-limiter";
+import { supportsDraftPreview } from "@/lib/widgets/draft-preview";
 import {
   loadDashboardScopeBundle,
+  scopeForDraftWidget,
   scopeForWidget,
 } from "@/lib/widgets/widget-scope";
 import type {
   CalcWidgetResult,
+  Dimension,
+  Metric,
+  VisualType,
   Widget,
   WidgetData,
+  WidgetFilter,
+  WidgetSettings,
 } from "@/lib/widgets/types";
 
 // Teto defensivo de ids por lote (o cliente manda todos os widgets de engine
@@ -269,4 +276,102 @@ export async function runDeferredWidgets(
 
   await Promise.all(ids.map((id) => runLimited(() => computeOne(id))));
   return { ok: true, ...out };
+}
+
+// ---------------- Prévia ao vivo do construtor (U4/B2, 28/11/2026) ----------
+// O construtor manda o RASCUNHO (nada gravado) e recebe o MESMO WidgetData que
+// o card receberia: escopo pelo widget-scope (scopeForDraftWidget — período da
+// barra, filtros do painel, __pw__; invariante 12) e cálculo pelos choke
+// points de sempre (runCardWidget/runWidget). RPCs intocados. Só os visuais de
+// gráfico/KPI/tabela agregada (supportsDraftPreview) — os demais têm caminhos
+// próprios.
+
+export interface WidgetDraftInput {
+  title: string | null;
+  visual_type: VisualType;
+  sources?: string[];
+  splitBySource?: boolean;
+  dimensions: Dimension[];
+  metrics: Metric[];
+  filters: WidgetFilter[];
+  settings: WidgetSettings;
+}
+
+// Id fixo e inexistente para o rascunho de widget NOVO.
+const DRAFT_WIDGET_ID = "00000000-0000-4000-8000-00000000d1af";
+
+export async function previewWidgetDraft(
+  dashboardId: string,
+  draft: WidgetDraftInput,
+  search: string,
+  widgetId: string | null
+): Promise<{ ok: true; data: WidgetData } | { ok: false; message: string }> {
+  const session = await getSessionInfo();
+  if (!session) return { ok: false, message: "Sessão expirada." };
+  if (!supportsDraftPreview(draft.visual_type, draft.settings)) {
+    return { ok: false, message: "Este tipo de widget não tem prévia." };
+  }
+  const supabase = await createClient();
+  const loaded = await loadDashboardScopeBundle(
+    supabase,
+    session,
+    dashboardId,
+    search
+  );
+  if (!loaded.ok) return loaded;
+  const bundle = loaded.bundle;
+  const widget: Widget = {
+    id: widgetId ?? DRAFT_WIDGET_ID,
+    dashboard_id: dashboardId,
+    title: draft.title,
+    visual_type: draft.visual_type,
+    source: "records",
+    sources: draft.sources ?? [],
+    split_by_source: draft.splitBySource ?? false,
+    dimensions: draft.dimensions ?? [],
+    metrics: draft.metrics ?? [],
+    filters: draft.filters ?? [],
+    settings: draft.settings ?? {},
+    grid_position: {},
+    sort_order: 0,
+  };
+  if (widget.dimensions.length === 0 && widget.metrics.length === 0) {
+    return { ok: false, message: "Escolha ao menos uma métrica ou dimensão." };
+  }
+  const scoped = await scopeForDraftWidget(supabase, session, bundle, widget);
+  if (!scoped.ok) return scoped;
+  const { config, period, available, sources, correspondences } = scoped.scope;
+  const rpcClient = withRpcMemo(supabase);
+  const currencyRates = await loadCurrencyRates(supabase);
+  const conversionPeriod = yearQuarterOf(period?.to ?? period?.from ?? null);
+  const { custom: customFields } = splitCoreDefs(bundle.allFields);
+  try {
+    const data = isCardModeWidget(widget)
+      ? await runCardWidget(
+          rpcClient,
+          config,
+          period,
+          available,
+          customFields,
+          currencyRates,
+          conversionPeriod,
+          {},
+          sources,
+          correspondences
+        )
+      : await runWidget(
+          rpcClient,
+          config,
+          available,
+          period,
+          bundle.allFields,
+          currencyRates,
+          conversionPeriod,
+          sources,
+          correspondences
+        );
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : String(e) };
+  }
 }

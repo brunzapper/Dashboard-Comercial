@@ -780,11 +780,19 @@ de acesso. Preferências travadas pela organização permanecem desabilitadas.
 No topo da página do dashboard:
 
 - **Título** editável inline (clique no texto).
+- **Visualizar × Editar** — fora do modo edição o cabeçalho mostra só
+  **"Editar"** e o **⋮**; **"Adicionar widget"** aparece no modo edição (ou
+  com o painel ainda vazio) e **Desfazer/Refazer** aparecem quando há algo a
+  desfazer.
 - **Desfazer/Refazer** — histórico em memória da sessão (até 10 estados
   completos: nome, configurações, widgets e células). Vale para edições de
   estrutura; não desfaz seleções de filtro compartilhadas.
 - **"Editar layout"** — alterna o modo edição: arrastar/redimensionar widgets,
   editar abas, acessar menus de contexto, editar nota/Tabela Livre in-loco.
+  No modo edição aparece o botão **"Organizar"** (acima do canvas): sobe cada
+  widget até o primeiro espaço livre da coluna dele, sem mudar tamanhos nem
+  colunas e resolvendo sobreposições; **Desfazer (↶)** devolve o layout
+  anterior.
 - **"Conectar"** (submodo do modo edição) — desenhar linhas/setas entre
   widgets (§9.6).
 - **"Ponteiro Laser"** (modo apresentação) — clique-direito **sobre um
@@ -851,6 +859,22 @@ editor de widget; novo widget nasce na aba ativa). A aba ativa fica na URL
   visualização e edição; **não** atua sobre widgets nem com um painel aberto
   por cima (editor de widget, aparência, "Área de trabalho"…), e a mãozinha e
   a rolagem normal seguem como sempre.
+- **Guias e auto-rolagem**: ao arrastar ou redimensionar, linhas na cor de
+  destaque aparecem quando uma borda ou o centro do widget se alinha com o de
+  outro; levar o ponteiro perto da borda da janela rola a página (e o canvas
+  na horizontal) sem soltar o widget.
+- **Camadas**: com widgets sobrepostos, o clique direito sobre um widget no
+  modo edição oferece **"Trazer para frente"** e **"Enviar para trás"**
+  (`settings.layer`, de −3 a 3).
+- **Mover vários de uma vez**: no modo edição, **Shift+clique** em cada widget
+  monta um grupo (contorno colorido; o total aparece acima do canvas). Arraste
+  qualquer um deles e o grupo vai junto, mantendo o arranjo; se algum membro
+  passaria da borda, o grupo inteiro para onde ele encosta. **Esc** (ou
+  "Limpar") desfaz a seleção, que também some ao sair do modo edição.
+- **Mini-mapa**: quando o canvas é maior que a tela, o modo edição mostra um
+  mapa do painel no canto inferior direito (widgets, grupo selecionado e a
+  área visível). Clique ou arraste no mapa para levar a vista até lá; o "−"
+  recolhe o mapa em um botão "Mapa".
 - **Redimensionar**: alças nas bordas do widget (modo edição).
 - **Tamanho dinâmico**: widgets com "Largura dinâmica"/"Altura dinâmica"
   (§6.9) crescem visualmente para caber o conteúdo; o tamanho gravado no grid
@@ -883,7 +907,11 @@ um caderno — setinhas **acima do card** (‹ 1/2 ›) alternam qual aparece.
 
 ### 3.5 As 5 formas de criar um widget
 
-1. **"Adicionar widget"** no cabeçalho → editor completo (capítulo 6).
+1. **"Adicionar widget"** no cabeçalho → editor completo (capítulo 6). Para
+   gráficos, KPI e tabela agregada o editor tem **"Ver prévia ao vivo"**
+   (opcional — consulta os dados a cada mudança): o resultado aparece no
+   próprio painel, com o período e os filtros do dashboard, sem gravar nada.
+   Gráfico de barras novo já nasce com o valor escrito na barra.
 2. **Clique-direito em área vazia → "Inserir ▸"** → menu com os 18 tipos (com
    busca); o widget é criado centrado na célula clicada e, se o tipo exigir
    configuração, o editor abre em seguida.
@@ -1466,7 +1494,13 @@ célula clicada. Uma linha recém-inserida nasce horizontal.
 
 ### 5.10 Imagem (`imagem`)
 
-- **"URL da imagem"** (somente https).
+- **"Imagem"**: botão **Enviar imagem** / **Trocar imagem**. Aceita qualquer
+  imagem comum (PNG, JPG, WebP, GIF, SVG…) de até 40 MB: o navegador reduz
+  (maior lado 2560 px) e recodifica para WebP/JPG até caber em 2 MB, e avisa
+  "Imagem otimizada: X MB → Y MB". GIF pequeno mantém a animação; GIF grande
+  vira imagem estática. Mostra a prévia do arquivo enviado. Imagens
+  antigas por link não são mais exibidas — envie o arquivo. A IA não cria
+  imagens: o arquivo é sempre enviado no construtor.
 - **"Ajuste no card"**: "Conter (imagem inteira)" (padrão) / "Cobrir
   (preenche, corta sobras)" / "Esticar (deforma p/ caber)" / "Tamanho
   original (reduz se faltar espaço)".
@@ -2895,7 +2929,9 @@ aparência. As seções variam por tipo. Além disso, tabelas e gráficos aceita
   (valor); com 2+ métricas, escolhe-se a métrica da ordenação.
 - **"Cores das séries"** (uma cor por métrica); **"Eixo por série"** (2+
   métricas): Esquerda / Direita — cria gráfico combo com dois eixos.
-- **"Legenda de dados (rótulos de valores)"**: exibir valores + formato
+- **"Legenda de dados (rótulos de valores)"**: em Barra vertical/horizontal
+  vem **ligada** por padrão (inclusive em gráficos antigos que nunca a
+  configuraram); desmarque para ocultar. Opções: exibir valores + formato
   (Valor / Percentual / Valor + percentual) + posição (Barra vertical:
   Acima/Dentro; Barra horizontal: **Fora/Dentro**; Linha: Acima/Abaixo;
   Pizza: Fora/Dentro) + cor do rótulo. Na Barra horizontal, a área do gráfico

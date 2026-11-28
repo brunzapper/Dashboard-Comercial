@@ -632,3 +632,33 @@ export async function scopeForWidget(
     },
   };
 }
+
+/**
+ * Escopo de um widget em RASCUNHO (prévia ao vivo do construtor, auditoria UX
+ * 28/11/2026 — U4/B2): a MESMA assembly de `scopeForWidget` (período pelo
+ * resolver único + filtros de visualização + __pw__), com o rascunho no lugar
+ * da linha gravada. Widget novo usa um id que não existe no banco — nada
+ * gravado por id (células de filtro) casa com ele, como num widget recém-criado.
+ */
+export async function scopeForDraftWidget(
+  supabase: SupabaseClient,
+  session: SessionInfo,
+  bundle: DashboardScopeBundle,
+  draft: Widget
+): Promise<WidgetScopeResult> {
+  const filterWidgets = bundle.widgets.filter((w) => w.visual_type === "filtro");
+  const { periodByWidget } = bundle.resolver.computeWidgetPeriods(
+    [draft],
+    filterWidgets
+  );
+  return scopeForWidget(
+    supabase,
+    session,
+    {
+      ...bundle,
+      widgets: [...bundle.widgets.filter((w) => w.id !== draft.id), draft],
+      periodByWidget: { ...bundle.periodByWidget, ...periodByWidget },
+    },
+    draft.id
+  );
+}

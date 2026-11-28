@@ -43,13 +43,21 @@ const STATUS_OPTIONS: ComboboxOption[] = [
 
 type View = "lista" | "kanban";
 
+// v1.3 (28/11/2026): a lista renderizava as 500 tarefas de uma vez (≈2.000
+// elementos interativos). Agora mostra PAGE_SIZE por vez ("Mostrar mais") e
+// avisa quando o servidor cortou em 500 (totalCount > tasks.length).
+const PAGE_SIZE = 100;
+
 export function TarefasClient({
   tasks,
+  totalCount,
   responsibles,
   canFilterResponsible,
   taskCtx,
 }: {
   tasks: TaskRow[];
+  /** Total real no banco (a consulta carrega no máximo 500). */
+  totalCount: number;
   responsibles: OptionItem[];
   canFilterResponsible: boolean;
   taskCtx: TaskFormContext;
@@ -58,6 +66,7 @@ export function TarefasClient({
   const [view, setView] = useState<View>("lista");
   const [status, setStatus] = useState("abertas");
   const [responsavel, setResponsavel] = useState("");
+  const [limit, setLimit] = useState(PAGE_SIZE);
 
   // Event bus: mutação vinda do sino/widgets enquanto esta página está aberta
   // → re-renderiza o RSC (as próprias mutações da página já revalidam /tarefas).
@@ -83,11 +92,14 @@ export function TarefasClient({
 
   // Seleção múltipla da visão LISTA. O universo é `filtered`: marcar "todas"
   // com um filtro ativo não pode alcançar o que o filtro escondeu.
-  const filteredIds = useMemo(() => filtered.map((t) => t.id), [filtered]);
+  // O universo é o que está EM TELA (fatia visível), nunca o que ficou atrás
+  // de "Mostrar mais".
+  const shown = useMemo(() => filtered.slice(0, limit), [filtered, limit]);
+  const filteredIds = useMemo(() => shown.map((t) => t.id), [shown]);
   const bulk = useBulkSelection(filteredIds);
   const selectedTasks = useMemo(
-    () => filtered.filter((t) => bulk.selected.has(t.id)),
-    [filtered, bulk.selected]
+    () => shown.filter((t) => bulk.selected.has(t.id)),
+    [shown, bulk.selected]
   );
 
   // Quadro por fase: fases default + extras presentes (boards personalizados).
@@ -106,8 +118,34 @@ export function TarefasClient({
   }, [filtered]);
 
   const boardData = useMemo(
-    () => taskBoardData(filtered, boardSettings, responsibleLabels),
-    [filtered, boardSettings, responsibleLabels]
+    () => taskBoardData(shown, boardSettings, responsibleLabels),
+    [shown, boardSettings, responsibleLabels]
+  );
+
+  const moreNotice = (
+    <>
+      {shown.length < filtered.length ? (
+            <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
+              <span className="text-muted-foreground">
+                Mostrando {shown.length} de {filtered.length} tarefas.
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setLimit((l) => l + PAGE_SIZE)}
+              >
+                Mostrar mais {Math.min(PAGE_SIZE, filtered.length - shown.length)}
+              </Button>
+            </div>
+          ) : null}
+          {totalCount > tasks.length ? (
+            <p className="text-muted-foreground text-xs" role="note">
+              Há {totalCount} tarefas no total; esta tela carrega as primeiras{" "}
+              {tasks.length} (abertas primeiro, por vencimento). Use o filtro de
+              responsável ou conclua/arquive as antigas para ver as demais.
+            </p>
+          ) : null}
+    </>
   );
 
   async function onMoveTask(
@@ -151,7 +189,10 @@ export function TarefasClient({
         <Combobox
           options={STATUS_OPTIONS}
           value={status}
-          onValueChange={setStatus}
+          onValueChange={(v) => {
+            setStatus(v);
+            setLimit(PAGE_SIZE);
+          }}
           searchable={false}
           className="w-36"
           aria-label="Status"
@@ -163,7 +204,10 @@ export function TarefasClient({
               ...responsibles.map((r) => ({ value: r.id, label: r.label })),
             ]}
             value={responsavel}
-            onValueChange={setResponsavel}
+            onValueChange={(v) => {
+              setResponsavel(v);
+              setLimit(PAGE_SIZE);
+            }}
             className="w-52"
             aria-label="Responsável"
           />
@@ -177,7 +221,8 @@ export function TarefasClient({
       {view === "lista" ? (
         <>
           <TaskList
-            tasks={filtered}
+            tasks={shown}
+            groupByDue
             ctx={taskCtx}
             responsibleLabels={responsibleLabels}
             emptyMessage="Nenhuma tarefa neste filtro."
@@ -185,6 +230,7 @@ export function TarefasClient({
             allState={bulk.allState}
             onToggleAll={bulk.toggleAll}
           />
+          {moreNotice}
           <TasksBulkBar
             tasks={selectedTasks}
             onClear={bulk.clear}
@@ -195,6 +241,8 @@ export function TarefasClient({
           />
         </>
       ) : (
+        <>
+        {moreNotice}
         <KanbanBoard
           data={boardData}
           settings={boardSettings}
@@ -218,6 +266,7 @@ export function TarefasClient({
             />
           )}
         />
+        </>
       )}
     </div>
   );

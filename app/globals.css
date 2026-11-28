@@ -257,10 +257,13 @@ html[data-palette="nova"].dark {
   /* v1.7: os dois degraus abaixo de text-xs que a interface usa (selos, dicas,
      nós da Tree) — nome em vez de px solto (guarda em
      tests/no-arbitrary-font-size.test.ts). */
-  --text-2xs: 0.625rem;
-  --text-2xs--line-height: 0.875rem;
-  --text-micro: 0.6875rem;
-  --text-micro--line-height: 1rem;
+  /* 28/11/2026 (auditoria de UX): piso de legibilidade — o texto de ajuda e os
+     rótulos pequenos estavam em 10–11px (11px em 500 linhas de Tarefas).
+     2xs 10→11px, micro 11→12px: toda ajuda fica ≥ 12px onde usa `micro`. */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-micro: 0.75rem;
+  --text-micro--line-height: 1.0625rem;
   --color-ds-ink: var(--ds-ink, var(--foreground));
   --color-ds-muted: var(--ds-muted, var(--muted-foreground));
   --color-ds-rule: var(--ds-rule, var(--border));
@@ -452,6 +455,15 @@ main[data-app-main] {
 }
 [data-presenting] [data-pannable] .react-grid-item {
   cursor: grab;
+}
+/* Camadas (28/11/2026): o item carrega z-index inline 1..7 (settings.layer);
+   durante o gesto ele vai por cima de todos, e o destino fantasma também. */
+.react-grid-item.react-draggable-dragging,
+.react-grid-item.resizing {
+  z-index: 10 !important;
+}
+.react-grid-layout > .react-grid-placeholder {
+  z-index: 9 !important;
 }
 @media (prefers-reduced-motion: reduce) {
   .ds-enter,

@@ -268,7 +268,7 @@ export default async function DashboardPage({
 
   // Sessão (getUser é ida de rede) e dashboard em paralelo — a RLS do select de
   // dashboards não depende do objeto session daqui.
-  const [session, { data: dash }] = await Promise.all([
+  const [session, { data: dash, error: dashError }] = await Promise.all([
     getSessionInfo(),
     supabase
       .from("dashboards")
@@ -278,6 +278,10 @@ export default async function DashboardPage({
       .eq("id", id)
       .maybeSingle(),
   ]);
+  // Falha da CONSULTA (rede/timeout) não é "não existe": sobe para o error.tsx
+  // do segmento (com "Tentar novamente") em vez do 404 falso (U15 da auditoria
+  // de 28/11/2026). Só `data` vazio SEM erro é um board realmente ausente/negado.
+  if (dashError) throw new Error(`Falha ao carregar o dashboard: ${dashError.message}`);
   // Board na Lixeira (0087) não abre — mesmo 404 de board inexistente.
   if (!dash || dash.status === "trashed") notFound();
   // Client de run_widget_query em duas camadas: dedup por render (rpc-memo)

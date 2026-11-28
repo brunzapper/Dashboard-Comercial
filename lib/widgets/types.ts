@@ -176,6 +176,32 @@ export const VISUAL_TYPE_LABELS: Record<VisualType, string> = {
   metas: "Tabela de metas",
 };
 
+// B3 (auditoria 28/11/2026): grupos do seletor "Visual" do construtor. Record
+// EXAUSTIVO: tipo novo sem grupo quebra o typecheck (nunca cai "sem grupo").
+export const VISUAL_TYPE_GROUPS: Record<VisualType, string> = {
+  barra: "Gráficos",
+  barra_horizontal: "Gráficos",
+  linha: "Gráficos",
+  pizza: "Gráficos",
+  funil: "Gráficos",
+  kpi: "Números e tabelas",
+  calculado: "Números e tabelas",
+  tabela: "Números e tabelas",
+  tabela_editavel: "Números e tabelas",
+  metas: "Números e tabelas",
+  nota: "Elementos de layout",
+  forma: "Elementos de layout",
+  linha_divisoria: "Elementos de layout",
+  imagem: "Elementos de layout",
+  calculadora: "Elementos de layout",
+  filtro: "Filtros",
+  filtro_campo: "Filtros",
+  kanban: "Avançados",
+  agenda: "Avançados",
+  tree: "Avançados",
+  base_manual: "Avançados",
+};
+
 export type Aggregation = "sum" | "count" | "avg" | "min" | "max";
 export const AGG_LABELS: Record<Aggregation, string> = {
   sum: "Soma",
@@ -1046,11 +1072,13 @@ export interface ShapeSettings {
 }
 
 // --- Imagem (visual_type 'imagem', 0073) ---
-// URL externa renderizada num <img> frameless (fundo transparente — PNG com
-// alpha aparece sem card por trás). Somente https é aceito; a validação vale
-// na escrita (actions → sanitizeImageSettings) E na renderização
-// (image-widget → sanitizeHttpsUrl), pois o settings congelado viaja ao
-// viewer público de snapshots.
+// Imagem ENVIADA (upload, 28/11/2026 — substitui a URL externa) renderizada num
+// <img> frameless (fundo transparente — PNG com alpha aparece sem card por
+// trás). `assetId` é o id de `widget_images` (0157), servido pela própria
+// origem; a validação vale na escrita (actions → sanitizeImageSettings) e a
+// renderização só monta o src de um UUID (widgetImageSrc), pois o settings
+// congelado viaja ao viewer público de snapshots. `url` é LEGADO (widgets
+// antigos por link): não é mais renderizada nem gravada.
 export type ImageFit = "contain" | "cover" | "fill" | "scale-down";
 export const IMAGE_FIT_LABELS: Record<ImageFit, string> = {
   contain: "Conter (imagem inteira)",
@@ -1068,6 +1096,8 @@ export const IMAGE_CLICK_LABELS: Record<ImageClickAction, string> = {
 };
 export interface ImageSettings {
   image?: {
+    assetId?: string;
+    /** @deprecated legado (imagem por link) — descartada ao salvar. */
     url?: string;
     fit?: ImageFit;
     alt?: string; // texto alternativo (acessibilidade)
@@ -1457,6 +1487,10 @@ export type WidgetSettings = KpiSettings &
     // trabalho: formulário de lançamento, tabela de conferência…). Só a
     // RENDERIZAÇÃO do slide o omite — a computação de dados segue igual.
     hideInPresentation?: boolean;
+    // 28/11/2026 (auditoria UX, 8.3): CAMADA quando widgets se sobrepõem —
+    // inteiro em [-WIDGET_LAYER_MAX, WIDGET_LAYER_MAX]; maior fica na frente;
+    // ausente = 0. Só renderização (z-index no item do grid).
+    layer?: number;
   /** Widget 'tree' — a árvore de acompanhamento ou o mapa mental. */
   tree?: TreeSettings;
   /** Widget "Base do Dashboard" (0142). */

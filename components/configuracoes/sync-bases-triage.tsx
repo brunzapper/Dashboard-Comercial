@@ -18,6 +18,7 @@ import { Loader2, RefreshCw } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
@@ -270,10 +271,23 @@ export function SyncBasesTriage() {
           </Button>
         </div>
         {listState.error ? (
-          <p className="text-destructive text-sm">{listState.error}</p>
+          <div className="flex flex-wrap items-center gap-2" role="alert">
+            <p className="text-destructive text-sm">{listState.error}</p>
+            <Button variant="outline" size="sm" onClick={reload} disabled={listState.loading}>
+              Tentar de novo
+            </Button>
+          </div>
         ) : null}
         {listState.loading && listState.candidates.length === 0 ? (
-          <p className="text-muted-foreground text-sm">Lendo os processos do portal…</p>
+          // SY1 (auditoria 28/11/2026): esqueleto da lista em vez de só texto.
+          <div className="flex flex-col gap-2" aria-busy="true">
+            <p className="text-muted-foreground text-sm">
+              Lendo os processos do portal… pode levar alguns segundos.
+            </p>
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-9 w-full" />
+            ))}
+          </div>
         ) : null}
         {!listState.loading && !listState.error && listState.candidates.length === 0 ? (
           <p className="text-muted-foreground text-sm">

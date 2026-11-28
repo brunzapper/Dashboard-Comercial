@@ -14,7 +14,7 @@ import { useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
-type TabKey =
+export type TabKey =
   | "campos"
   | "correspondencias"
   | "conexoes"
@@ -46,14 +46,27 @@ export function CamposTabs({
   conexoes,
   moedas,
   reclassificacoes,
+  initialTab,
 }: {
+  /** Aba pedida na URL (`?aba=`); valor inválido cai em "campos". */
+  initialTab?: TabKey;
   campos: ReactNode;
   correspondencias: ReactNode;
   conexoes: ReactNode;
   moedas?: ReactNode;
   reclassificacoes?: ReactNode;
 }) {
-  const [tab, setTab] = useState<TabKey>("campos");
+  // C3 (auditoria 28/11/2026): a aba vive na URL (`?aba=moedas`) — dá para
+  // compartilhar e recarregar. Troca via history.replaceState (sem navegação:
+  // os painéis seguem montados) e a leitura inicial vem do server.
+  const [tab, setTabState] = useState<TabKey>(initialTab ?? "campos");
+  function setTab(key: TabKey) {
+    setTabState(key);
+    const url = new URL(window.location.href);
+    if (key === "campos") url.searchParams.delete("aba");
+    else url.searchParams.set("aba", key);
+    window.history.replaceState(null, "", url);
+  }
   const panels: Record<TabKey, ReactNode> = {
     campos,
     correspondencias,

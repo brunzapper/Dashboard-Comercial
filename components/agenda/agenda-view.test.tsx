@@ -158,6 +158,14 @@ function cellOf(container: HTMLElement, day: string): HTMLElement {
   return cell as HTMLElement;
 }
 
+// Expande o dia (limite de 3 itens + "+N mais").
+function expandDay(container: HTMLElement, day: string) {
+  const btn = Array.from(cellOf(container, day).querySelectorAll("button")).find((b) =>
+    /^\+\d+ mais$/.test(b.textContent ?? "")
+  );
+  if (btn) fireEvent.click(btn);
+}
+
 function makeDataTransfer() {
   const store: Record<string, string> = {};
   return {
@@ -182,8 +190,19 @@ describe("AgendaView — grade redesenhada", () => {
     expect(container.querySelectorAll("[data-day]")).toHaveLength(35);
   });
 
+  it('limita o dia a 3 itens e o "+N mais" expande (e "Mostrar menos" recolhe)', () => {
+    const { container } = renderView();
+    const cell = cellOf(container, "2026-07-15");
+    expect(within(cell).queryByText("Lead Acme")).toBeNull();
+    fireEvent.click(within(cell).getByRole("button", { name: "+1 mais" }));
+    expect(within(cell).getByText("Lead Acme")).toBeInTheDocument();
+    fireEvent.click(within(cell).getByRole("button", { name: "Mostrar menos" }));
+    expect(within(cell).queryByText("Lead Acme")).toBeNull();
+  });
+
   it("ordena o dia cronologicamente: com hora primeiro, depois nota → registro", () => {
     const { container } = renderView();
+    expandDay(container, "2026-07-15");
     const text = cellOf(container, "2026-07-15").textContent ?? "";
     const order = [
       text.indexOf("Ligar"),
@@ -202,6 +221,7 @@ describe("AgendaView — grade redesenhada", () => {
 
   it("tarefa/anotação arrastam; registro não", () => {
     const { container } = renderView();
+    expandDay(container, "2026-07-15");
     const cell = cellOf(container, "2026-07-15");
     expect(
       within(cell).getByText("Ligar").closest("[draggable]")

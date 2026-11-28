@@ -180,6 +180,43 @@ export function WorkspaceAgendaClient({
             vínculo.
           </p>
         ) : null}
+        {responsibleId || operationId ? (
+          // O3 (auditoria 28/11/2026): o filtro é preferência SALVA e a agenda
+          // abria já recortada sem aviso — este aviso diz o que está ativo e
+          // oferece sair dele com um clique.
+          <div
+            className="bg-muted flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs"
+            role="status"
+          >
+            <span>
+              Filtro ativo:{" "}
+              <strong>
+                {[
+                  responsibleId
+                    ? (result?.responsibles.find((r) => r.id === responsibleId)
+                        ?.label ?? "responsável")
+                    : null,
+                  operationId
+                    ? (result?.operations.find((o) => o.id === operationId)
+                        ?.label ?? "operação")
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </strong>
+            </span>
+            <button
+              type="button"
+              className="text-foreground font-medium underline underline-offset-2"
+              onClick={() => {
+                setResponsibleId("");
+                setOperationId("");
+              }}
+            >
+              Ver todos
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {result?.error ? (

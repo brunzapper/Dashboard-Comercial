@@ -36,7 +36,7 @@ service-role-only onde cabe, `revoke ... from anon` em todas.
 - **XSS:** os dois únicos `dangerouslySetInnerHTML` (`app/layout.tsx:72`,
   `components/layout/theme-sync.tsx:43`) interpolam valores já passados pelas
   whitelists de `lib/theme.ts`; nenhum `innerHTML`/`eval`/`document.write`;
-  `href` dinâmico só no widget Imagem, saneado a `https:` em três camadas.
+  `href` dinâmico só no clique do widget Imagem, saneado a `https:` em três camadas.
 
 ### Corrigido nesta entrega
 
@@ -101,10 +101,24 @@ autenticado zerava o catálogo de permissões do sistema.
   manter o comportamento — peneirar ali esvaziaria colunas de boards já
   compartilhados. Se a decisão mudar, o helper é o mesmo
   (`redactRestrictedFields` sobre `recordListById`).
-- **CSP `img-src` sem `https:`** (`next.config.ts:19`) enquanto o widget Imagem
-  existe para renderizar URL https externa: em produção o browser bloqueia
-  essas imagens. É bug FUNCIONAL, não falha de segurança — registrado aqui para
-  não se perder.
+- **Widget Imagem = ARQUIVO ENVIADO, CSP `img-src` sem `https:`** (0157,
+  28/11/2026). O widget deixou de aceitar URL externa (que o CSP bloqueava e que,
+  se liberada, viraria pixel de rastreio). O upload (`POST /api/widget-images`)
+  checa origin + sessão, limita a 2 MB ANTES de ler o corpo, detecta o formato
+  pelos BYTES (PNG/JPG/WebP/GIF; **SVG recusado pelo servidor** — servido da
+  própria origem executaria script). O navegador reduz/recodifica imagens
+  grandes ANTES do envio (`lib/widgets/image-compress.ts`; um SVG escolhido é
+  rasterizado para WebP, nunca enviado como SVG) — conforto, não segurança: o
+  servidor revalida tudo e grava no bucket PRIVADO `widget-images` pelo client RLS
+  do usuário (policy exige edição do board). A imagem sai pela própria origem,
+  com `nosniff` + `CSP: sandbox`: `/api/widget-images/<id>` (logado) e
+  `/s/<token>/img/<id>` (link público — valida o token como a page e só serve o
+  arquivo referenciado pelo `config` CONGELADO do snapshot, da mesma org; **sem
+  policy anon**). Resta o `href` do clique "Abre um link", saneado a `https:`.
+  Imagens antigas por link ficam sem exibição até o usuário enviar o arquivo.
+  Arquivos órfãos (widget excluído / imagem trocada) não são coletados
+  automaticamente — limpeza manual comparando `widget_images.id` com os
+  `settings.image.assetId` em uso.
 
 ## Follow-up 27/07/2026 — realocação de páginas de Configurações + Tema
 

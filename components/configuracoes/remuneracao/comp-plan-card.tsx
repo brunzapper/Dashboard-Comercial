@@ -180,10 +180,10 @@ export function CompPlanCard(props: {
         <TableHeader>
           <TableRow>
             <TableHead>Indicador</TableHead>
-            <TableHead className="text-right">Meta</TableHead>
-            <TableHead className="text-right">Realizado</TableHead>
-            <TableHead className="text-right">Atingimento</TableHead>
-            <TableHead className="text-right">Valor</TableHead>
+            <TableHead className="min-w-24 text-right">Meta</TableHead>
+            <TableHead className="min-w-24 text-right">Realizado</TableHead>
+            <TableHead className="min-w-28 text-right">Atingimento</TableHead>
+            <TableHead className="min-w-24 text-right">Valor</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
