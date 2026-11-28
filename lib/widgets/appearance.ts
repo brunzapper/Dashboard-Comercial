@@ -376,3 +376,20 @@ export function distinctFills(fills: (string | undefined)[]): string[] {
   }
   return out;
 }
+
+/**
+ * Rótulos de valor efetivos (auditoria UX 28/11/2026, G2): gráfico de BARRAS
+ * sem configuração de rótulos mostra o valor na barra — antes, duas barras
+ * gigantes não diziam número nenhum. Só a AUSÊNCIA vira padrão: quem desligou
+ * em Aparência gravou `show: false` e segue sem rótulo. Usado pelo gráfico E
+ * pelo painel de Aparência (o checkbox mostra o que está na tela).
+ */
+export function effectiveDataLabels(
+  visualType: string,
+  dl: AppearanceSettings["dataLabels"]
+): AppearanceSettings["dataLabels"] {
+  if (dl) return dl;
+  return visualType === "barra" || visualType === "barra_horizontal"
+    ? { show: true }
+    : undefined;
+}

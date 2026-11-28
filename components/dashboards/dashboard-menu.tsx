@@ -102,6 +102,20 @@ type OuterMode = "none" | "same" | "solid" | "gradient";
 // mesma largura = coluna mais fina. 120 é o default (100%).
 const BASE_COL_CHOICES = [240, 180, 150, 120, 96, 80, 60];
 
+// JSON com chaves ordenadas e `undefined` omitido: o objeto gravado pode ter
+// vindo do banco com outra ordem de chaves, e isso não é alteração.
+function stableJson(v: unknown): string {
+  return JSON.stringify(v, (_k, val: unknown) =>
+    val && typeof val === "object" && !Array.isArray(val)
+      ? Object.fromEntries(
+          Object.entries(val as Record<string, unknown>).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0
+          )
+        )
+      : val
+  );
+}
+
 export function DashboardMenu({
   dashboardId,
   settings,
@@ -211,7 +225,10 @@ export function DashboardMenu({
     settings.hideBusinessDayBadges ?? false
   );
 
-  function save() {
+  // O que o "Aplicar" gravaria — também é a base do aviso de não salvo (U13):
+  // compara o patch com o que está gravado, então trocar e destrocar um
+  // controle não acusa alteração.
+  function bgPatch(): Partial<DashboardSettings> {
     const nextBg: DashboardSettings["background"] | undefined =
       mode === "none"
         ? undefined
@@ -232,19 +249,67 @@ export function DashboardMenu({
                 angle: outerAngle,
               };
     const nextScale = Number(fontScale);
+    return {
+      background: nextBg,
+      outerBackground: nextOuter,
+      dateFormat: dateFmt,
+      fontScale:
+        Number.isFinite(nextScale) && nextScale !== 1 ? nextScale : undefined,
+      hideComparisonLabels: hideCmpLabels ? true : undefined,
+      hideBusinessDayBadges: hideBdBadges ? true : undefined,
+    };
+  }
+
+  function save() {
+    const patch = bgPatch();
     startTransition(async () => {
-      await updateDashboardSettings(dashboardId, {
-        ...settings,
-        background: nextBg,
-        outerBackground: nextOuter,
-        dateFormat: dateFmt,
-        fontScale:
-          Number.isFinite(nextScale) && nextScale !== 1 ? nextScale : undefined,
-        hideComparisonLabels: hideCmpLabels ? true : undefined,
-        hideBusinessDayBadges: hideBdBadges ? true : undefined,
-      });
+      await updateDashboardSettings(dashboardId, { ...settings, ...patch });
       setBgOpen(false);
     });
+  }
+
+  const bgDirty =
+    stableJson(bgPatch()) !==
+    stableJson({
+      background: settings.background,
+      outerBackground: settings.outerBackground,
+      dateFormat: settings.dateFormat ?? DEFAULT_DATE_FORMAT,
+      fontScale:
+        settings.fontScale != null && settings.fontScale !== 1
+          ? settings.fontScale
+          : undefined,
+      hideComparisonLabels: settings.hideComparisonLabels ? true : undefined,
+      hideBusinessDayBadges: settings.hideBusinessDayBadges ? true : undefined,
+    });
+
+  // O estado deste painel vive no menu (não remonta a cada abertura): ao
+  // descartar, volta ao que está gravado — senão a próxima abertura mostraria
+  // o rascunho abandonado.
+  function resetBgDraft() {
+    setMode(bg?.mode ?? "none");
+    setSolid(bg?.color ?? "#0b1220");
+    setFrom(bg?.from ?? "#0b1220");
+    setTo(bg?.to ?? "#1e293b");
+    setAngle(bg?.angle ?? 135);
+    setOuterMode(outer?.mode ?? "none");
+    setOuterSolid(outer?.color ?? "#0b1220");
+    setOuterFrom(outer?.from ?? "#0b1220");
+    setOuterTo(outer?.to ?? "#1e293b");
+    setOuterAngle(outer?.angle ?? 135);
+    setDateFmt(settings.dateFormat ?? DEFAULT_DATE_FORMAT);
+    setFontScale(String(settings.fontScale ?? 1));
+    setHideCmpLabels(settings.hideComparisonLabels ?? false);
+    setHideBdBadges(settings.hideBusinessDayBadges ?? false);
+  }
+
+  function requestBgOpenChange(next: boolean): boolean {
+    if (!next && bgDirty && !pending) {
+      if (!window.confirm("Descartar as alterações de fundo, data e fonte?"))
+        return false;
+      resetBgDraft();
+    }
+    setBgOpen(next);
+    return true;
   }
 
   const preview =
@@ -377,7 +442,7 @@ export function DashboardMenu({
 
       {/* Editor de fundo num Sheet (painel lateral) — robusto, não some ao
           mover o mouse como o Popover ancorado anterior. */}
-      <Sheet open={bgOpen} onOpenChange={setBgOpen}>
+      <Sheet open={bgOpen} onOpenChange={requestBgOpenChange}>
         <ResizableSheetContent
           storageKey="panel-w:dashboard-appearance"
           defaultWidth={384}
@@ -394,8 +459,7 @@ export function DashboardMenu({
               size="sm"
               className="h-auto self-start p-0 text-xs"
               onClick={() => {
-                setBgOpen(false);
-                setStyleOpen(true);
+                if (requestBgOpenChange(false)) setStyleOpen(true);
               }}
             >
               Quer trocar a linguagem visual inteira? Estilo e apresentação →
@@ -573,9 +637,14 @@ export function DashboardMenu({
               </p>
             </div>
 
-            <Button size="sm" onClick={save} disabled={pending}>
-              Aplicar
-            </Button>
+            <div className="bg-background/95 sticky bottom-0 -mx-4 flex items-center gap-3 border-t px-4 py-3 backdrop-blur">
+              <Button size="sm" onClick={save} disabled={pending || !bgDirty}>
+                {pending ? "Aplicando…" : "Aplicar"}
+              </Button>
+              <span className="text-muted-foreground text-xs" role="status">
+                {bgDirty ? "Alterações não aplicadas" : "Nada a aplicar"}
+              </span>
+            </div>
           </div>
         </ResizableSheetContent>
       </Sheet>

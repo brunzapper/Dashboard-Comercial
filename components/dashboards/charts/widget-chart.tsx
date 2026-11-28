@@ -137,6 +137,7 @@ import {
   alignClass,
   applyManualOrder,
   distinctFills,
+  effectiveDataLabels,
   fracDigits,
   gridFlags,
   groupByLevels,
@@ -676,7 +677,12 @@ export const WidgetChart = memo(function WidgetChart({
     : axisPercentMode
       ? (v: number) => formatPercent(v, axisPercentMode === "x100")
       : undefined;
-  const ap = appearance ?? {};
+  // G2: barras sem configuração de rótulos mostram o valor (padrão único em
+  // effectiveDataLabels — o painel de Aparência lê o mesmo).
+  const apRaw = appearance ?? {};
+  const effDl = effectiveDataLabels(visualType, apRaw.dataLabels);
+  const ap: AppearanceSettings =
+    effDl === apRaw.dataLabels ? apRaw : { ...apRaw, dataLabels: effDl };
   const change = onAppearanceChange ?? NOOP;
   const editable = canEdit && Boolean(onAppearanceChange);
   // Formatação condicional no nível do chart/Card (a tabela agregada avalia a

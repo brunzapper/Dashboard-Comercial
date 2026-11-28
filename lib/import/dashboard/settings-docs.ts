@@ -241,7 +241,9 @@ export const APPEARANCE_DOC = {
                                          //   do gráfico reserva o espaço automaticamente); linha "top"|"bottom"; pizza "top"(=fora)|"inside"
                                          // format: "value" | "percent" | "both"
                                          // mode (SÓ barras empilhadas): "detailed" (um rótulo por segmento, default)
-                                         //   | "total" (um único rótulo com a SOMA da barra; detalhe fica na tooltip)`,
+                                         //   | "total" (um único rótulo com a SOMA da barra; detalhe fica na tooltip)
+                                         // AUSENTE em "barra"/"barra_horizontal" = valores VISÍVEIS (padrão);
+                                         //   para ocultar emita { "show": false }`,
   legend: `"legend": { "show": true, "color": "#334155" },  // legenda das séries`,
   sliceColors: `// pizza / funil:
 "sliceColors": { "0": "#2563eb", "1": "#f59e0b" },  // cor por fatia (índice como string) — sobrepõe a paleta`,

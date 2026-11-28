@@ -866,6 +866,15 @@ editor de widget; novo widget nasce na aba ativa). A aba ativa fica na URL
 - **Camadas**: com widgets sobrepostos, o clique direito sobre um widget no
   modo edição oferece **"Trazer para frente"** e **"Enviar para trás"**
   (`settings.layer`, de −3 a 3).
+- **Mover vários de uma vez**: no modo edição, **Shift+clique** em cada widget
+  monta um grupo (contorno colorido; o total aparece acima do canvas). Arraste
+  qualquer um deles e o grupo vai junto, mantendo o arranjo; se algum membro
+  passaria da borda, o grupo inteiro para onde ele encosta. **Esc** (ou
+  "Limpar") desfaz a seleção, que também some ao sair do modo edição.
+- **Mini-mapa**: quando o canvas é maior que a tela, o modo edição mostra um
+  mapa do painel no canto inferior direito (widgets, grupo selecionado e a
+  área visível). Clique ou arraste no mapa para levar a vista até lá; o "−"
+  recolhe o mapa em um botão "Mapa".
 - **Redimensionar**: alças nas bordas do widget (modo edição).
 - **Tamanho dinâmico**: widgets com "Largura dinâmica"/"Altura dinâmica"
   (§6.9) crescem visualmente para caber o conteúdo; o tamanho gravado no grid
@@ -2920,7 +2929,9 @@ aparência. As seções variam por tipo. Além disso, tabelas e gráficos aceita
   (valor); com 2+ métricas, escolhe-se a métrica da ordenação.
 - **"Cores das séries"** (uma cor por métrica); **"Eixo por série"** (2+
   métricas): Esquerda / Direita — cria gráfico combo com dois eixos.
-- **"Legenda de dados (rótulos de valores)"**: exibir valores + formato
+- **"Legenda de dados (rótulos de valores)"**: em Barra vertical/horizontal
+  vem **ligada** por padrão (inclusive em gráficos antigos que nunca a
+  configuraram); desmarque para ocultar. Opções: exibir valores + formato
   (Valor / Percentual / Valor + percentual) + posição (Barra vertical:
   Acima/Dentro; Barra horizontal: **Fora/Dentro**; Linha: Acima/Abaixo;
   Pizza: Fora/Dentro) + cor do rótulo. Na Barra horizontal, a área do gráfico

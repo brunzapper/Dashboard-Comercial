@@ -66,7 +66,7 @@
 
 import { EMPTY_MANUAL_AXIS_CATALOG } from "@/lib/manual-base/families";
 import { useMemo, useState, useTransition } from "react";
-import { Copy, Plus, Trash2 } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Copy, Plus, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -85,6 +85,7 @@ import type { FilterValueSource } from "@/components/filters/filter-value-picker
 import { FormulaEditor } from "@/components/formula/formula-editor";
 import { useSourceLabels } from "@/components/source-labels-context";
 import { notifyActionError } from "@/lib/feedback/notify";
+import { cn } from "@/lib/utils";
 import type { GoalMetricDef } from "@/lib/metas/metrics";
 import type { Formula } from "@/lib/records/formulas";
 import type { FieldDefinition } from "@/lib/records/types";
@@ -378,11 +379,14 @@ const PLAN_STEPS = [
   { id: "comp-step-comissoes", label: "Comissões" },
   { id: "comp-step-total", label: "Total e revisão" },
 ] as const;
+type PlanStepId = (typeof PLAN_STEPS)[number]["id"];
 
 export function PlanEditor(props: PlanEditorProps) {
   const sourceLabels = useSourceLabels();
   const [pending, startTransition] = useTransition();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // Passo atual do assistente (só plano novo — ver `wizard`).
+  const [stepIdx, setStepIdx] = useState(0);
   const [name, setName] = useState(props.plan?.name ?? "");
   const [active, setActive] = useState(props.plan?.active ?? true);
   const [baseDefault, setBaseDefault] = useState(
@@ -704,47 +708,83 @@ export function PlanEditor(props: PlanEditorProps) {
     return cleaned;
   };
 
+  // Identidade básica de cada fator ANTES do config: sem isto, peso
+  // vazio/label vazio/fórmula vazia morriam no parse fail-closed do servidor
+  // com o genérico "Configuração do plano inválida.". Também é a trava do
+  // passo "Indicadores" do assistente — uma régua só para os dois.
+  const factorsError = (): string | null => {
+    for (const [i, f] of factors.entries()) {
+      const who = f.label.trim() || `Fator ${i + 1}`;
+      if (f.label.trim() === "") return `Dê um nome ao indicador ${i + 1}.`;
+      const w = numOrNull(f.weightPct);
+      if (w == null || w < 0) {
+        return `Informe o peso do indicador "${who}" — 0 vale (indicador que só define a faixa da comissão).`;
+      }
+      if (f.formula.tokens.length === 0) {
+        return f.realizedFrom === "indicators"
+          ? `Monte a conta do indicador "${who}" com os outros indicadores do plano.`
+          : `Monte a fórmula do realizado do indicador "${who}".`;
+      }
+      for (const [mid, text] of Object.entries(f.memberTargets)) {
+        if (text.trim() === "") continue;
+        const n = numOrNull(text);
+        if (n == null || n < 0) {
+          const name =
+            props.responsibles.find((r) => r.id === mid)?.label ?? "um membro";
+          return `A meta de ${name} no indicador "${who}" precisa ser um número maior ou igual a zero.`;
+        }
+      }
+    }
+    return null;
+  };
+
+  // O que falta em cada passo (o primeiro problema). O assistente de plano
+  // NOVO só deixa avançar com o passo resolvido; no plano existente os passos
+  // só sinalizam. O servidor (savePlan → validateCompPlanSave) segue sendo a
+  // muralha — isto é a UX de chegar lá sem tropeçar.
+  const commissionsBuilt = buildCommissions();
+  const factorFiltersError = (): string | null => {
+    for (const [i, f] of factors.entries()) {
+      const built = buildFactorFilters(f, f.label.trim() || `Fator ${i + 1}`);
+      if (typeof built === "string") return built;
+    }
+    return null;
+  };
+  const stepErrors: Record<PlanStepId, string | null> = {
+    "comp-step-plano":
+      name.trim() === ""
+        ? "Dê um nome ao plano."
+        : baseDefault.trim() !== "" && numOrNull(baseDefault) == null
+          ? "A base variável padrão precisa ser um número."
+          : null,
+    "comp-step-indicadores":
+      factors.length === 0
+        ? "Adicione ao menos um indicador."
+        : (factorsError() ?? factorFiltersError()),
+    "comp-step-comissoes":
+      typeof commissionsBuilt === "string" ? commissionsBuilt : null,
+    "comp-step-total": null,
+  };
+  const firstBlocked = PLAN_STEPS.findIndex((s) => stepErrors[s.id] != null);
+  // Assistente (passos que travam): só para plano NOVO — quem edita um plano
+  // existente precisa ver tudo de uma vez.
+  const wizard = !props.plan;
+  const currentStep = PLAN_STEPS[stepIdx].id;
+  const sectionHidden = (id: PlanStepId) => wizard && currentStep !== id;
+  const currentError = stepErrors[currentStep];
+  const goToStep = (i: number) => {
+    setStepIdx(i);
+    document
+      .getElementById("comp-step-nav")
+      ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+
   const save = () =>
     startTransition(async () => {
-      // Identidade básica de cada fator ANTES do config: sem isto, peso
-      // vazio/label vazio/fórmula vazia morriam no parse fail-closed do
-      // servidor com o genérico "Configuração do plano inválida.".
-      for (const [i, f] of factors.entries()) {
-        const who = f.label.trim() || `Fator ${i + 1}`;
-        if (f.label.trim() === "") {
-          notifyActionError("Salvar plano", `Dê um nome ao indicador ${i + 1}.`);
-          return;
-        }
-        const w = numOrNull(f.weightPct);
-        if (w == null || w < 0) {
-          notifyActionError(
-            "Salvar plano",
-            `Informe o peso do indicador "${who}" — 0 vale (indicador que só define a faixa da comissão).`
-          );
-          return;
-        }
-        if (f.formula.tokens.length === 0) {
-          notifyActionError(
-            "Salvar plano",
-            f.realizedFrom === "indicators"
-              ? `Monte a conta do indicador "${who}" com os outros indicadores do plano.`
-              : `Monte a fórmula do realizado do indicador "${who}".`
-          );
-          return;
-        }
-        for (const [mid, text] of Object.entries(f.memberTargets)) {
-          if (text.trim() === "") continue;
-          const n = numOrNull(text);
-          if (n == null || n < 0) {
-            const name =
-              props.responsibles.find((r) => r.id === mid)?.label ?? "um membro";
-            notifyActionError(
-              "Salvar plano",
-              `A meta de ${name} no indicador "${who}" precisa ser um número maior ou igual a zero.`
-            );
-            return;
-          }
-        }
+      const fErr = factorsError();
+      if (fErr) {
+        notifyActionError("Salvar plano", fErr);
+        return;
       }
       const commissions = buildCommissions();
       if (typeof commissions === "string") {
@@ -864,31 +904,67 @@ export function PlanEditor(props: PlanEditorProps) {
       {/* M1 (auditoria 28/11/2026): o editor é uma página longa — os PASSOS
           ficam fixos no topo e levam à seção. A ordem é a do preenchimento. */}
       <nav
+        id="comp-step-nav"
         aria-label="Passos do plano"
         className="bg-background/95 sticky top-0 z-10 -mx-2 flex flex-wrap items-center gap-1 border-b px-2 py-2 backdrop-blur"
       >
-        {PLAN_STEPS.map((s, i) => (
-          <Button
-            key={s.id}
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 gap-1.5 px-2 text-xs"
-            onClick={() =>
-              document
-                .getElementById(s.id)
-                ?.scrollIntoView({ behavior: "smooth", block: "start" })
-            }
-          >
-            <span className="bg-muted text-foreground inline-flex size-5 items-center justify-center rounded-full text-2xs font-semibold">
-              {i + 1}
-            </span>
-            {s.label}
-          </Button>
-        ))}
+        {PLAN_STEPS.map((s, i) => {
+          // No assistente, só se chega a um passo depois de resolver todos os
+          // anteriores; os já resolvidos levam um ✓.
+          const locked = wizard && firstBlocked >= 0 && i > firstBlocked;
+          const done = wizard && i < stepIdx && stepErrors[s.id] == null;
+          const flagged = !wizard && stepErrors[s.id] != null;
+          return (
+            <Button
+              key={s.id}
+              type="button"
+              variant={wizard && i === stepIdx ? "secondary" : "ghost"}
+              size="sm"
+              className="h-7 gap-1.5 px-2 text-xs"
+              disabled={locked}
+              aria-current={wizard && i === stepIdx ? "step" : undefined}
+              title={
+                locked
+                  ? `Resolva antes: ${stepErrors[PLAN_STEPS[firstBlocked].id]}`
+                  : flagged
+                    ? (stepErrors[s.id] ?? undefined)
+                    : undefined
+              }
+              onClick={() => {
+                if (wizard) {
+                  goToStep(i);
+                  return;
+                }
+                document
+                  .getElementById(s.id)
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+            >
+              <span
+                className={cn(
+                  "inline-flex size-5 items-center justify-center rounded-full text-2xs font-semibold",
+                  done
+                    ? "bg-brand text-brand-foreground"
+                    : flagged
+                      ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                      : "bg-muted text-foreground"
+                )}
+              >
+                {done ? <Check className="size-3" aria-hidden /> : i + 1}
+              </span>
+              {s.label}
+            </Button>
+          );
+        })}
       </nav>
       {/* Identidade do plano */}
-      <div id="comp-step-plano" className="grid scroll-mt-14 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div
+        id="comp-step-plano"
+        className={cn(
+          "grid scroll-mt-14 gap-3 sm:grid-cols-2 lg:grid-cols-5",
+          sectionHidden("comp-step-plano") && "hidden"
+        )}
+      >
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="comp-plan-name">Nome do plano</Label>
           <Input
@@ -952,7 +1028,12 @@ export function PlanEditor(props: PlanEditorProps) {
       </div>
 
       {/* Membros efetivos (derivação viva do rascunho) */}
-      <div className="text-muted-foreground -mt-3 flex flex-col gap-1 text-xs">
+      <div
+        className={cn(
+          "text-muted-foreground -mt-3 flex flex-col gap-1 text-xs",
+          sectionHidden("comp-step-plano") && "hidden"
+        )}
+      >
         {orphanOperationIds.map((id) => (
           <span key={id} className="flex items-center gap-2">
             <span className="rounded border border-dashed px-1.5 py-0.5">
@@ -989,7 +1070,13 @@ export function PlanEditor(props: PlanEditorProps) {
       </div>
 
       {/* Fatores */}
-      <div id="comp-step-indicadores" className="flex scroll-mt-14 flex-col gap-3">
+      <div
+        id="comp-step-indicadores"
+        className={cn(
+          "flex scroll-mt-14 flex-col gap-3",
+          sectionHidden("comp-step-indicadores") && "hidden"
+        )}
+      >
         <div className="flex items-center gap-2">
           <h2 className="text-lg font-medium">Indicadores</h2>
           <Badge variant={Math.round(weightSum) === 100 ? "secondary" : "outline"}>
@@ -1392,7 +1479,13 @@ export function PlanEditor(props: PlanEditorProps) {
       </div>
 
       {/* Comissões por faixa (multi-bloco) */}
-      <div id="comp-step-comissoes" className="flex scroll-mt-14 flex-col gap-2 rounded-md border p-3">
+      <div
+        id="comp-step-comissoes"
+        className={cn(
+          "flex scroll-mt-14 flex-col gap-2 rounded-md border p-3",
+          sectionHidden("comp-step-comissoes") && "hidden"
+        )}
+      >
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-medium">Comissões por faixa</h2>
           <Button
@@ -1620,7 +1713,13 @@ export function PlanEditor(props: PlanEditorProps) {
       </div>
 
       {/* Fórmula livre do total (avançado) */}
-      <div id="comp-step-total" className="flex scroll-mt-14 flex-col gap-2 rounded-md border p-3">
+      <div
+        id="comp-step-total"
+        className={cn(
+          "flex scroll-mt-14 flex-col gap-2 rounded-md border p-3",
+          sectionHidden("comp-step-total") && "hidden"
+        )}
+      >
         <label className="flex items-center gap-2 text-sm font-medium">
           <Checkbox
             checked={useTotalFormula}
@@ -1652,9 +1751,38 @@ export function PlanEditor(props: PlanEditorProps) {
       {/* M1: barra de ação FIXA no rodapé — o botão deixa de existir só no fim
           de três telas de rolagem. */}
       <div className="bg-background/95 sticky bottom-0 z-10 -mx-2 flex items-center gap-2 border-t px-2 py-3 backdrop-blur">
-        <Button type="button" onClick={save} disabled={pending}>
-          {pending ? "Salvando…" : props.plan ? "Salvar plano" : "Criar plano"}
-        </Button>
+        {wizard && stepIdx > 0 ? (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => goToStep(stepIdx - 1)}
+          >
+            <ChevronLeft className="size-4" aria-hidden /> Voltar
+          </Button>
+        ) : null}
+        {wizard && stepIdx < PLAN_STEPS.length - 1 ? (
+          <Button
+            type="button"
+            disabled={currentError != null}
+            onClick={() => goToStep(stepIdx + 1)}
+          >
+            Próximo: {PLAN_STEPS[stepIdx + 1].label}
+            <ChevronRight className="size-4" aria-hidden />
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            onClick={save}
+            disabled={pending || (wizard && firstBlocked >= 0)}
+          >
+            {pending ? "Salvando…" : props.plan ? "Salvar plano" : "Criar plano"}
+          </Button>
+        )}
+        {wizard && currentError ? (
+          <span className="text-muted-foreground text-xs" role="status">
+            Para seguir: {currentError}
+          </span>
+        ) : null}
         {props.plan ? (
           <>
             <Button

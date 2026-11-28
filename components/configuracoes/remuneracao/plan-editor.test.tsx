@@ -316,3 +316,70 @@ describe("PlanEditor — indicador derivado, duplicar indicador e plano", () => 
     expect(duplicatePlan).toHaveBeenCalledWith("p1");
   });
 });
+
+// Assistente (auditoria UX 28/11/2026): plano NOVO avança passo a passo e o
+// passo só libera o seguinte resolvido; plano existente mostra tudo.
+describe("PlanEditor — assistente de plano novo", () => {
+  function renderNew() {
+    return render(
+      <PlanEditor
+        plan={null}
+        config={null}
+        metrics={[]}
+        responsibles={[]}
+        available={[]}
+        allFields={[]}
+        sources={[]}
+        operations={[]}
+        operationMembersById={{}}
+        currencies={[]}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+      />
+    );
+  }
+
+  it("sem nome o passo 1 não deixa avançar e os seguintes ficam travados", () => {
+    renderNew();
+    const next = screen.getByRole("button", { name: /Próximo: Indicadores/ });
+    expect(next).toHaveProperty("disabled", true);
+    expect(screen.getByText(/Para seguir: Dê um nome ao plano/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Comissões/ })).toHaveProperty(
+      "disabled",
+      true
+    );
+    // Só o passo atual aparece.
+    expect(document.getElementById("comp-step-indicadores")?.className).toMatch(
+      /\bhidden\b/
+    );
+  });
+
+  it("com nome avança para Indicadores, que mostra a própria pendência", () => {
+    renderNew();
+    fireEvent.change(screen.getByLabelText("Nome do plano"), {
+      target: { value: "Plano novo" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Próximo: Indicadores/ }));
+    expect(document.getElementById("comp-step-plano")?.className).toMatch(
+      /\bhidden\b/
+    );
+    expect(
+      document.getElementById("comp-step-indicadores")?.className
+    ).not.toMatch(/\bhidden\b/);
+    expect(screen.getByRole("button", { name: /Voltar/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Criar plano" })).toBeNull();
+  });
+
+  it("plano existente mostra todas as seções, sem trava", () => {
+    renderEditor(makeConfig());
+    for (const id of [
+      "comp-step-plano",
+      "comp-step-indicadores",
+      "comp-step-comissoes",
+      "comp-step-total",
+    ]) {
+      expect(document.getElementById(id)?.className).not.toMatch(/\bhidden\b/);
+    }
+    expect(screen.queryByRole("button", { name: /Próximo:/ })).toBeNull();
+  });
+});

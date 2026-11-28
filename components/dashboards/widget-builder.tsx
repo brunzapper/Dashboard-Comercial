@@ -2478,20 +2478,6 @@ function WidgetBuilderInner({
       };
     }
 
-    // G2 (auditoria 28/11/2026): gráfico de barras NOVO nasce com o valor
-    // escrito na barra — sem ele, duas barras gigantes não diziam nada. Só na
-    // criação: widgets já publicados mantêm a aparência que têm.
-    if (
-      !widget &&
-      (visualType === "barra" || visualType === "barra_horizontal") &&
-      !settings.appearance?.dataLabels
-    ) {
-      settings = {
-        ...settings,
-        appearance: { ...(settings.appearance ?? {}), dataLabels: { show: true } },
-      };
-    }
-
     // KPI "Data atual": grava o modo sintético (resolvido no engine sem RPC) ou
     // limpa quando desmarcado. Não interfere nos KPIs meta/razão (vindos de preset).
     if (visualType === "kpi") {

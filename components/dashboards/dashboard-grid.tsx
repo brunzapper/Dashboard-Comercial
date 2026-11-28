@@ -146,6 +146,12 @@ import { compactLayout } from "@/lib/dashboards/compact-layout";
 import { nextWidgetLayer, widgetLayerZ } from "@/lib/widgets/layer";
 import { edgeVelocity } from "@/lib/dashboards/drag-autoscroll";
 import { alignGuides, type AlignGuides } from "@/lib/dashboards/align-guides";
+import {
+  groupMovePatch,
+  liveSelection,
+  toggleSelection,
+} from "@/lib/dashboards/group-move";
+import { CanvasMinimap } from "./canvas-minimap";
 import { Button } from "@/components/ui/button";
 import {
   AlignStartHorizontal,
@@ -366,22 +372,27 @@ function rectsOverlap(a: DropRect, b: DropRect): boolean {
 // restar sobreposição (caso patológico; o próximo gesto resolve).
 function resolveDropCollisions(
   rects: readonly DropRect[],
-  fixedId: string,
+  fixedId: string | readonly string[],
   cols: number,
   maxRows: number
 ): Map<string, { x: number; y: number }> {
   const byId = new Map(rects.map((r) => [r.i, { ...r }]));
-  const fixed = byId.get(fixedId);
+  // Grupo (seleção múltipla): todos os membros soltos são âncoras — ninguém
+  // do grupo é empurrado, só os vizinhos.
+  const fixedIds = typeof fixedId === "string" ? [fixedId] : [...fixedId];
+  const fixeds = fixedIds
+    .map((id) => byId.get(id))
+    .filter((r): r is DropRect => !!r);
   const moved = new Map<string, { x: number; y: number }>();
-  if (!fixed) return moved;
+  if (fixeds.length === 0) return moved;
 
   const reading = (a: DropRect, b: DropRect) =>
     a.y - b.y || a.x - b.x || (a.i < b.i ? -1 : a.i > b.i ? 1 : 0);
 
-  const anchored = new Set<string>([fixedId]);
+  const anchored = new Set<string>(fixedIds);
   const queue = rects
     .map((r) => byId.get(r.i)!)
-    .filter((r) => r.i !== fixedId && rectsOverlap(r, fixed))
+    .filter((r) => !anchored.has(r.i) && fixeds.some((f) => rectsOverlap(r, f)))
     .sort(reading)
     .map((r) => r.i);
   const queued = new Set(queue);
@@ -1262,6 +1273,67 @@ export function DashboardGrid({
     return true;
   }
 
+  // Seleção múltipla (8.3): Shift+clique num widget, no modo de edição, junta-o
+  // ao grupo; arrastar um membro leva os outros junto (aplicado no drop, por
+  // groupMovePatch). A seleção EFETIVA só tem quem está na tela e some fora da
+  // edição — derivada aqui, nunca podada por efeito.
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const selection = useMemo(
+    () =>
+      editMode && canEdit
+        ? liveSelection(
+            selectedIds,
+            gridWidgets.map((w) => w.id)
+          )
+        : new Set<string>(),
+    [editMode, canEdit, selectedIds, gridWidgets]
+  );
+  // Fim de um arraste que MOVEU algo: o clique que o navegador dispara em
+  // seguida não pode alternar a seleção.
+  const lastMoveEndRef = useRef(0);
+  useEffect(() => {
+    if (!editMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectedIds((prev) => (prev.size ? new Set() : prev));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editMode]);
+  function onWidgetClickCapture(e: React.MouseEvent, widgetId: string) {
+    if (!e.shiftKey || !editMode || !canEdit) return;
+    if (Date.now() - lastMoveEndRef.current < 300) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setSelectedIds((prev) => toggleSelection(selection.size ? prev : new Set(), widgetId));
+  }
+  function commitGroupDrop(draggedId: string, dropped: GridPosition) {
+    const members = gridWidgets
+      .map((w, i) => ({ w, i }))
+      .filter(({ w }) => selection.has(w.id))
+      .map(({ w, i }) => ({ id: w.id, ...basePos(w, i) }));
+    const moved = groupMovePatch(draggedId, dropped, members, cols, MAX_ROWS);
+    if (moved.size === 0) return;
+    const sizeById = new Map(members.map((m) => [m.id, m]));
+    const rects: DropRect[] = gridWidgets.map((w, i) => {
+      const to = moved.get(w.id);
+      const b = basePos(w, i);
+      return to ? { i: w.id, x: to.x, y: to.y, w: b.w, h: b.h } : { i: w.id, ...b };
+    });
+    const neighbors = resolveDropCollisions(rects, [...moved.keys()], cols, MAX_ROWS);
+    const patch: Record<string, GridPosition> = {};
+    for (const [id, p] of moved) {
+      const m = sizeById.get(id)!;
+      patch[id] = { x: p.x, y: p.y, w: m.w, h: m.h };
+    }
+    for (const [id, p] of neighbors) {
+      const i = gridWidgets.findIndex((w) => w.id === id);
+      if (i < 0) continue;
+      const b = basePos(gridWidgets[i], i);
+      patch[id] = { x: p.x, y: p.y, w: b.w, h: b.h };
+    }
+    persistPatch(patch);
+  }
+
   // Camadas (8.3): otimista por widget até o refresh trazer settings.layer.
   const [layerById, setLayerById] = useState<Record<string, number>>({});
   const layerOf = (w: Widget): number => layerById[w.id] ?? w.settings?.layer ?? 0;
@@ -1326,6 +1398,15 @@ export function DashboardGrid({
       kind === "resize"
         ? { x: base.x, y: base.y, w: changed.w, h: changed.h }
         : { x: changed.x, y: changed.y, w: base.w, h: base.h };
+
+    // Grupo selecionado: o arrastado leva os demais (sem mescla por drop —
+    // soltar um grupo sobre um widget não vira página).
+    if (kind === "drag" && selection.size > 1 && selection.has(dragged.id)) {
+      if (dropped.x !== base.x || dropped.y !== base.y) {
+        commitGroupDrop(dragged.id, dropped);
+      }
+      return;
+    }
 
     // Mescla por drop (páginas de widget): arraste que TERMINA quase
     // exatamente sobre outro widget de tamanho parecido pergunta "Adicionar
@@ -1464,9 +1545,12 @@ export function DashboardGrid({
   }
   function onDragStop(
     next: Layout,
-    _old: LayoutItem | null,
+    old: LayoutItem | null,
     item: LayoutItem | null
   ) {
+    if (old && item && (old.x !== item.x || old.y !== item.y)) {
+      lastMoveEndRef.current = Date.now();
+    }
     interactingRef.current = false;
     autoScrollRef.current?.();
     clearGuides();
@@ -1756,7 +1840,28 @@ export function DashboardGrid({
         </div>
       ) : null}
       {editMode && canEdit && gridWidgets.length > 1 ? (
-        <div className="flex justify-end pb-1">
+        <div className="flex items-center justify-end gap-3 pb-1">
+          <span className="text-muted-foreground text-xs" role="status">
+            {selection.size > 1 ? (
+              <>
+                <strong className="text-foreground font-medium">
+                  {selection.size} widgets selecionados
+                </strong>{" "}
+                · arraste um deles para mover o grupo ·{" "}
+                <button
+                  type="button"
+                  className="hover:text-foreground underline underline-offset-2"
+                  onClick={() => setSelectedIds(new Set())}
+                >
+                  Limpar (Esc)
+                </button>
+              </>
+            ) : selection.size === 1 ? (
+              "1 widget selecionado · Shift+clique em outro para juntar ao grupo"
+            ) : (
+              "Shift+clique seleciona vários widgets para mover juntos"
+            )}
+          </span>
           <Button
             variant="outline"
             size="sm"
@@ -1902,7 +2007,13 @@ export function DashboardGrid({
                   <div
                     key={w.id}
                     id={widgetDomId(w.id)}
-                    className="pointer-events-auto cursor-auto"
+                    onClickCapture={(e) => onWidgetClickCapture(e, w.id)}
+                    aria-selected={selection.has(w.id) || undefined}
+                    className={cn(
+                      "pointer-events-auto cursor-auto",
+                      selection.has(w.id) &&
+                        "outline-brand rounded-xl outline-2 outline-offset-2"
+                    )}
                     style={
                       {
                         // Camada (8.3): z-index curto (1..7) — sobreposições
@@ -2103,6 +2214,22 @@ export function DashboardGrid({
           </div>
         ) : null}
       </div>
+      {editMode && baseWidth > 0 ? (
+        <CanvasMinimap
+          canvasRef={canvasRef}
+          scrollRef={scrollRef}
+          canvasW={gridW(cols)}
+          canvasH={gridH(rows)}
+          rects={layout.map((l) => ({
+            id: l.i,
+            left: l.x * cellW + MX * (l.x + 1),
+            top: l.y * ROW_H + MY * (l.y + 1),
+            width: l.w * cellW + MX * (l.w - 1),
+            height: l.h * ROW_H + MY * (l.h - 1),
+          }))}
+          selectedIds={selection}
+        />
+      ) : null}
       {pasteMenu}
       {laserMenu}
       {mergeDialog}

@@ -815,13 +815,16 @@ Modos de desenho/posicionamento (`draw-to-create.tsx`, `place-widget-overlay.tsx
 | U13 | Estilo e apresentação: "Alterações não salvas" + confirmação ao fechar com alteração e Salvar fixo no rodapé; Nota: aviso "Não salvo" |
 | H1 | Prévias da home já carregam sob demanda (IntersectionObserver em `dashboard-preview.tsx`) — confirmado no código |
 | IA1 | IA: tempo decorrido + aviso de duração, rótulo "Raciocínio do modelo (pode vir em inglês)", erro em linguagem comum com "Detalhes técnicos" recolhidos |
+| 8.3 (seleção múltipla) | Modo edição: **Shift+clique** junta widgets num grupo (contorno na cor de destaque + contador acima do canvas, Esc limpa); arrastar um membro leva o grupo pelo mesmo deslocamento, limitado para nenhum membro sair do canvas, e os vizinhos abrem espaço como num drop comum (`lib/dashboards/group-move.ts` + teste; `resolveDropCollisions` aceita vários fixos) |
+| 8.3 (mini-mapa) | Modo edição com canvas maior que a tela: **mini-mapa** no canto (widgets, grupo selecionado e a janela visível); clicar ou arrastar no mapa leva a vista até lá; recolhível (`canvas-minimap.tsx`) |
+| M1 (passos que travam) | Plano NOVO vira assistente: uma seção por vez, "Próximo" só libera com o passo resolvido ("Para seguir: …"), passos adiante travados e ✓ nos concluídos; "Criar plano" só no último passo. A trava usa a MESMA régua do save (`factorsError`/`buildCommissions`). Plano existente segue com tudo visível, e o passo com pendência fica marcado |
+| U13 (Fundo e Aparência) | "Fundo, data e fonte" e a Aparência do widget: "Alterações não aplicadas" ao lado do Aplicar (fixo no rodapé), Aplicar desligado sem alteração e confirmação ao fechar com alteração. No Fundo, descartar volta o rascunho ao que está gravado (o estado vive no menu e não remonta) |
+| G2 (gráficos existentes) | Barra vertical/horizontal SEM escolha de rótulo gravada mostra o valor na barra (`effectiveDataLabels`, leitura — nada é regravado); quem desligou em Aparência segue desligado, e os demais tipos não mudam |
 
 ## Ainda não aplicado (por tamanho ou por exigir decisão de produto)
 
-- **Grade (8.3):** seleção múltipla com Shift e mover em conjunto; mini-mapa/zoom do canvas. O destino fantasma já existe (placeholder do grid) e o "não deslocar" é decisão de design: o drop empurra o vizinho o mínimo para não sobrepor (§3.4 do manual).
-- **Remuneração (M1):** assistente com passos BLOQUEANTES (hoje os passos são navegação). O editor tem estado único de ~1.900 linhas; dividir em telas pede refatoração própria.
-- **U13 (geral):** o aviso de alteração pendente entrou em Estilo e Nota; "Fundo, data e fonte" e a Aparência do widget seguem com o "Aplicar" de sempre.
-- **G2 em gráficos existentes:** não foi ligado (mudaria painéis já publicados) — é a opção "Rótulos de dados" em Aparência.
+- **Grade (8.3):** zoom do canvas. O destino fantasma já existe (placeholder do grid) e o "não deslocar" é decisão de design: o drop empurra o vizinho o mínimo para não sobrepor (§3.4 do manual). Seleção múltipla vale para MOVER; redimensionar e excluir seguem um widget por vez.
+- **Remuneração (M1):** o assistente trava por passo, mas o editor continua um componente único (~2.000 linhas); dividir em telas separadas pede refatoração própria.
 
 **Verificação:** typecheck, ESLint e testes (Vitest). A verificação no navegador desta rodada está registrada abaixo, na entrega.
 
