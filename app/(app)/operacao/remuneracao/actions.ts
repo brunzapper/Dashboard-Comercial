@@ -338,7 +338,8 @@ export async function saveTarget(
 // passa por saveTarget — o ÚNICO dono da conversão apuração/goals/re-derive —,
 // então nada aqui conhece goals. Meses fora da vigência do plano são pulados
 // (o plano não paga lá). `value: null` limpa a meta de cada mês da faixa.
-export const MAX_TARGET_RANGE_MONTHS = 36;
+// (não exportar: arquivo "use server" só pode exportar funções async)
+const MAX_TARGET_RANGE_MONTHS = 36;
 
 export async function saveTargetRange(input: {
   planId: string;
