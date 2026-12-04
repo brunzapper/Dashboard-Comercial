@@ -85,7 +85,9 @@ import {
   computeEntry,
   explicitMemberIds,
   parseCompEntryInputs,
+  planCoversMonth,
   resolveOperationMembers,
+  vigenciaLabel,
   type CompBonus,
   type CompCommissionBlockBreakdown,
   type CompCommissionBreakdown,
@@ -106,6 +108,7 @@ import {
   saveTarget,
   type EntryPatch,
 } from "@/app/(app)/operacao/remuneracao/actions";
+import { TargetRangePopover } from "./target-range-popover";
 import {
   CompDetailPanel,
   type CompDetailTarget,
@@ -340,9 +343,25 @@ export function CompGrid(props: CompGridProps) {
           <UploadCloud className="size-4" />
           {busy === "publish" ? "Publicando…" : "Publicar na base"}
         </Button>
+        <TargetRangePopover
+          planId={props.plan.id}
+          members={members}
+          factors={props.config.factors.map((f) => ({
+            id: f.id,
+            label: f.label,
+          }))}
+          year={props.year}
+          month={props.month}
+          onDone={setNotice}
+        />
         {stale ? (
           <Badge variant="outline" className="text-amber-600">
             Desatualizado — recalcule
+          </Badge>
+        ) : null}
+        {!planCoversMonth(props.config, props.year, props.month) ? (
+          <Badge variant="outline" className="text-destructive">
+            Fora da vigência ({vigenciaLabel(props.config)})
           </Badge>
         ) : null}
         {props.config.totalFormula ? (

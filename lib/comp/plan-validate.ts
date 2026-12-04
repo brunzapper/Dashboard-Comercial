@@ -140,7 +140,23 @@ export async function validateCompPlanSave(
   if (!name) return { ok: false, message: "Informe o nome do plano." };
 
   const config = parseCompPlanConfig(input.config);
-  if (!config) return { ok: false, message: "Configuração do plano inválida." };
+  if (!config) {
+    // Mensagem própria p/ o erro mais provável de quem acabou de ganhar o
+    // campo (o parse é fail-closed e só diz "inválida").
+    const vig = (input.config as { vigencia?: { from?: unknown; to?: unknown } })
+      ?.vigencia;
+    if (
+      vig &&
+      typeof vig.from === "string" &&
+      typeof vig.to === "string" &&
+      vig.from > vig.to
+    )
+      return {
+        ok: false,
+        message: "Vigência inválida: o mês final é anterior ao inicial.",
+      };
+    return { ok: false, message: "Configuração do plano inválida." };
+  }
   if (config.factors.length === 0)
     return { ok: false, message: "Adicione ao menos um fator." };
 

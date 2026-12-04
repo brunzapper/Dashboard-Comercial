@@ -40,6 +40,7 @@ import {
   explicitMemberIds,
   parseCompEntryInputs,
   parseCompPlanConfig,
+  planCoversMonth,
   resolveOperationMembers,
   type CompComputedRaw,
   type CompPlanConfig,
@@ -159,6 +160,8 @@ export function CompOverview(props: CompOverviewProps) {
         invalid.push(plan);
         continue;
       }
+      // Fora da vigência neste mês: nem entra na visão geral.
+      if (!planCoversMonth(config, props.year, props.month)) continue;
       const explicit = explicitMemberIds(
         config,
         resolveOperationMembers(
@@ -201,6 +204,8 @@ export function CompOverview(props: CompOverviewProps) {
     props.operationMembersById,
     props.targetsByPlan,
     props.targetRatesByPlan,
+    props.year,
+    props.month,
   ]);
 
   const grandTotal = cells.reduce((a, c) => a + (c.total ?? 0), 0);

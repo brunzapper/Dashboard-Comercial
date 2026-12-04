@@ -317,6 +317,60 @@ export interface CompPlanConfig {
   // normalizado para ausência). Desloca APENAS a leitura de dados — entry,
   // espelho e navegação seguem no mês de pagamento M.
   apuracao?: "mes_anterior";
+  // Vigência do plano em MESES DE LANÇAMENTO ("YYYY-MM", inclusivos; qualquer
+  // ponta pode faltar = aberta). Ausente = vale para todo mês (compat). É o
+  // que deixa a MESMA pessoa/grupo ter planos diferentes em meses diferentes
+  // (e calcular o passado por outro critério sem reescrever o presente):
+  // cada plano guarda a sua config e só entra nos meses que cobre. Planos de
+  // vigências que se sobrepõem são legítimos (grupos distintos).
+  vigencia?: CompPlanVigencia;
+}
+
+export interface CompPlanVigencia {
+  from?: string; // "YYYY-MM"
+  to?: string; // "YYYY-MM"
+}
+
+const YM_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
+
+export function isYearMonth(v: unknown): v is string {
+  if (typeof v !== "string") return false;
+  const m = YM_RE.exec(v);
+  return m != null && Number(m[1]) >= 2000 && Number(m[1]) <= 2100;
+}
+
+/** "YYYY-MM" do lançamento (ano/mês numéricos). */
+export function ymKey(year: number, month: number): string {
+  return `${year}-${String(month).padStart(2, "0")}`;
+}
+
+/**
+ * O plano vale no mês de LANÇAMENTO? Sem vigência = sempre. Comparação
+ * lexicográfica de "YYYY-MM" (zero-padded) — correta e sem Date.
+ */
+export function planCoversMonth(
+  config: Pick<CompPlanConfig, "vigencia"> | null | undefined,
+  year: number,
+  month: number
+): boolean {
+  const v = config?.vigencia;
+  if (!v) return true;
+  const k = ymKey(year, month);
+  if (v.from && k < v.from) return false;
+  if (v.to && k > v.to) return false;
+  return true;
+}
+
+/** Texto curto da vigência ("desde 07/2026", "01/2026 a 06/2026"…); null = sem. */
+export function vigenciaLabel(
+  config: Pick<CompPlanConfig, "vigencia"> | null | undefined
+): string | null {
+  const v = config?.vigencia;
+  if (!v || (!v.from && !v.to)) return null;
+  const br = (ym: string) => `${ym.slice(5)}/${ym.slice(0, 4)}`;
+  if (v.from && v.to) return `${br(v.from)} a ${br(v.to)}`;
+  if (v.from) return `desde ${br(v.from)}`;
+  return `até ${br(v.to as string)}`;
 }
 
 /** Override manual das variáveis derivadas de um fator (efetivo = manual ?? calculado). */
@@ -847,6 +901,21 @@ export function parseCompPlanConfig(raw: unknown): CompPlanConfig | null {
     if (raw.apuracao !== "mes_anterior" && raw.apuracao !== "mes_corrente")
       return null;
     if (raw.apuracao === "mes_anterior") out.apuracao = "mes_anterior";
+  }
+  if (raw.vigencia != null) {
+    // Fail-closed: vigência torta mudaria silenciosamente QUAIS meses pagam.
+    if (!isRecord(raw.vigencia)) return null;
+    const { from, to } = raw.vigencia;
+    if (from != null && !isYearMonth(from)) return null;
+    if (to != null && !isYearMonth(to)) return null;
+    if (typeof from === "string" && typeof to === "string" && from > to)
+      return null;
+    if (typeof from === "string" || typeof to === "string") {
+      out.vigencia = {
+        ...(typeof from === "string" ? { from } : {}),
+        ...(typeof to === "string" ? { to } : {}),
+      };
+    }
   }
   return out;
 }

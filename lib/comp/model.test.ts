@@ -57,6 +57,8 @@ import {
   monthPeriod,
   parseCompEntryInputs,
   parseCompPlanConfig,
+  planCoversMonth,
+  vigenciaLabel,
   resolveCommissionTiers,
   resolveOperationMembers,
   roundMoney,
@@ -1362,6 +1364,46 @@ describe("monthPeriod / lastDayOfMonth / roundMoney", () => {
   it("roundMoney arredonda a 2 casas", () => {
     expect(roundMoney(10.005)).toBe(10.01);
     expect(roundMoney(880.0000001)).toBe(880);
+  });
+});
+
+describe("vigência do plano", () => {
+  it("sem vigência vale em todo mês (compat)", () => {
+    expect(planCoversMonth(makeConfig(), 2020, 1)).toBe(true);
+    expect(planCoversMonth(makeConfig(), 2099, 12)).toBe(true);
+    expect(vigenciaLabel(makeConfig())).toBeNull();
+  });
+
+  it("pontas inclusivas e abertas", () => {
+    const cfg = makeConfig({ vigencia: { from: "2026-07", to: "2026-09" } });
+    expect(planCoversMonth(cfg, 2026, 6)).toBe(false);
+    expect(planCoversMonth(cfg, 2026, 7)).toBe(true);
+    expect(planCoversMonth(cfg, 2026, 9)).toBe(true);
+    expect(planCoversMonth(cfg, 2026, 10)).toBe(false);
+    const open = makeConfig({ vigencia: { from: "2026-07" } });
+    expect(planCoversMonth(open, 2030, 1)).toBe(true);
+    expect(planCoversMonth(open, 2026, 6)).toBe(false);
+    expect(vigenciaLabel(cfg)).toBe("07/2026 a 09/2026");
+    expect(vigenciaLabel(open)).toBe("desde 07/2026");
+  });
+
+  it("sobrevive ao round-trip do parse", () => {
+    const parsed = reparse(makeConfig({ vigencia: { from: "2026-07", to: "2026-12" } }));
+    expect(parsed?.vigencia).toEqual({ from: "2026-07", to: "2026-12" });
+  });
+
+  it("fail-closed: formato torto ou from > to", () => {
+    expect(reparse(makeConfig({ vigencia: { from: "2026-13" } }))).toBeNull();
+    expect(reparse(makeConfig({ vigencia: { from: "07/2026" } }))).toBeNull();
+    expect(
+      reparse(makeConfig({ vigencia: { from: "2026-09", to: "2026-07" } }))
+    ).toBeNull();
+  });
+
+  it("vigência vazia normaliza para ausência", () => {
+    const parsed = parseCompPlanConfig({ ...JSON.parse(JSON.stringify(makeConfig())), vigencia: {} });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.vigencia).toBeUndefined();
   });
 });
 

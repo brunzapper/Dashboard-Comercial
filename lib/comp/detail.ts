@@ -150,6 +150,7 @@ import {
   linearOriginCoefficients,
   parseCompEntryInputs,
   parseCompPlanConfig,
+  planCoversMonth,
   roundMoney,
   type CompBreakdown,
   type CompCommissionBlock,
@@ -422,7 +423,9 @@ export async function loadCompDetailContext(
     .map((row) => ({ row, config: parseCompPlanConfig(row.config) }))
     .filter((p): p is { row: CompPlanRow; config: CompPlanConfig } =>
       Boolean(p.config)
-    );
+    )
+    // Vigência: o detalhamento do mês só considera planos que o cobrem.
+    .filter((p) => planCoversMonth(p.config, opts.year, opts.month));
 
   const entriesRes = parsed.length
     ? await supabase

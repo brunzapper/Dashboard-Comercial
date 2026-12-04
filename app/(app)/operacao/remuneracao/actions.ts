@@ -104,6 +104,8 @@ import {
   MAX_EXCLUDED_PER_FACTOR,
   parseCompEntryInputs,
   parseCompPlanConfig,
+  planCoversMonth,
+  vigenciaLabel,
   type CompComputedRaw,
   type CompEntryInputs,
   type CompPlanConfig,
@@ -329,6 +331,83 @@ export async function saveTarget(
     revalidatePath("/configuracoes/metas");
   }
   return { ok: true };
+}
+
+// Meta de UM membro × indicador gravada de uma vez para uma faixa de meses de
+// LANÇAMENTO (mesma pessoa, mesmo plano, meta variando mês a mês). Cada mês
+// passa por saveTarget — o ÚNICO dono da conversão apuração/goals/re-derive —,
+// então nada aqui conhece goals. Meses fora da vigência do plano são pulados
+// (o plano não paga lá). `value: null` limpa a meta de cada mês da faixa.
+// (não exportar: arquivo "use server" só pode exportar funções async)
+const MAX_TARGET_RANGE_MONTHS = 36;
+
+export async function saveTargetRange(input: {
+  planId: string;
+  responsibleId: string;
+  factorId: string;
+  fromYear: number;
+  fromMonth: number;
+  toYear: number;
+  toMonth: number;
+  value: number | null;
+}): Promise<CompActionState & { months?: number; skipped?: number }> {
+  const err = await ensureAdmin();
+  if (err) return { ok: false, message: err };
+  if (
+    !periodOk(input.fromYear, input.fromMonth) ||
+    !periodOk(input.toYear, input.toMonth)
+  )
+    return { ok: false, message: "Período inválido." };
+  const start = input.fromYear * 12 + (input.fromMonth - 1);
+  const end = input.toYear * 12 + (input.toMonth - 1);
+  if (end < start)
+    return { ok: false, message: "O mês final é anterior ao inicial." };
+  if (end - start + 1 > MAX_TARGET_RANGE_MONTHS)
+    return {
+      ok: false,
+      message: `Dá para aplicar até ${MAX_TARGET_RANGE_MONTHS} meses por vez.`,
+    };
+  const supabase = await createClient();
+  const { plan, config, message } = await loadPlanConfig(supabase, input.planId);
+  if (!plan || !config) return { ok: false, message };
+
+  let done = 0;
+  let skipped = 0;
+  for (let n = start; n <= end; n++) {
+    const year = Math.floor(n / 12);
+    const month = (n % 12) + 1;
+    if (!planCoversMonth(config, year, month)) {
+      skipped += 1;
+      continue;
+    }
+    const res = await saveTarget(
+      {
+        planId: input.planId,
+        responsibleId: input.responsibleId,
+        year,
+        month,
+        factorId: input.factorId,
+        value: input.value,
+      },
+      { revalidate: false }
+    );
+    if (!res.ok)
+      return {
+        ok: false,
+        message: `${String(month).padStart(2, "0")}/${year}: ${res.message ?? "falha ao gravar a meta"}`,
+      };
+    done += 1;
+  }
+  revalidatePath("/operacao/remuneracao");
+  revalidatePath("/configuracoes/metas");
+  return {
+    ok: true,
+    months: done,
+    skipped,
+    message:
+      `Meta aplicada em ${done} mês(es)` +
+      (skipped > 0 ? ` — ${skipped} fora da vigência do plano.` : "."),
+  };
 }
 
 // ===================== Célula: overrides/bônus/base =====================
@@ -579,8 +658,13 @@ export async function recomputeMonth(
   if (!session) return { ok: false, message: "Sessão expirada." };
   const supabase = await createClient();
   const orgId = await getActiveOrgId();
-  const { plan, message } = await loadPlanConfig(supabase, planId);
+  const { plan, config: planConfig, message } = await loadPlanConfig(
+    supabase,
+    planId
+  );
   if (!plan) return { ok: false, message };
+  const outside = outsideVigenciaMessage(planConfig, year, month);
+  if (outside) return { ok: false, message: outside };
   // Mesmas duas camadas dos widgets deferidos: memo por lote + cache TTL por
   // usuário (RPC SECURITY INVOKER).
   const rpcClient = withRpcMemo(withRpcTtlCache(supabase, `u:${session.user.id}`));
@@ -606,6 +690,8 @@ export async function publishMonth(
   const orgId = await getActiveOrgId();
   const { plan, config, message } = await loadPlanConfig(supabase, planId);
   if (!plan || !config) return { ok: false, message };
+  const outside = outsideVigenciaMessage(config, year, month);
+  if (outside) return { ok: false, message: outside };
 
   const mirror = await ensureMirrorSource(supabase, orgId);
   if (!mirror.ok || !mirror.sourceKey)
@@ -723,6 +809,18 @@ export async function publishMonth(
 }
 
 // ===================== Helpers =====================
+
+// Recalcular/Publicar fora da vigência do plano criaria lançamentos de um
+// critério que não valia naquele mês. Para registrar o passado por OUTRO
+// critério, crie um plano com a vigência daquele período.
+function outsideVigenciaMessage(
+  config: CompPlanConfig | null,
+  year: number,
+  month: number
+): string | null {
+  if (!config || planCoversMonth(config, year, month)) return null;
+  return `Este plano vale ${vigenciaLabel(config)} — fora desse período não calcula nem publica. Crie um plano com a vigência de ${String(month).padStart(2, "0")}/${year} para registrá-lo.`;
+}
 
 async function loadPlanConfig(
   supabase: Awaited<ReturnType<typeof createClient>>,
