@@ -402,6 +402,9 @@ export function PlanEditor(props: PlanEditorProps) {
   const [apuracao, setApuracao] = useState<"mes_corrente" | "mes_anterior">(
     props.config?.apuracao ?? (props.plan ? "mes_corrente" : "mes_anterior")
   );
+  // Vigência em meses de lançamento ("YYYY-MM"; "" = aberta).
+  const [vigFrom, setVigFrom] = useState(props.config?.vigencia?.from ?? "");
+  const [vigTo, setVigTo] = useState(props.config?.vigencia?.to ?? "");
   const [memberOperationIds, setMemberOperationIds] = useState<string[]>(
     props.config?.memberOperationIds ?? []
   );
@@ -874,6 +877,16 @@ export function PlanEditor(props: PlanEditorProps) {
         ...(apuracao === "mes_anterior"
           ? { apuracao: "mes_anterior" as const }
           : {}),
+        // Vigência: RE-EMITIR (regra do presetKey/apuracao). Pontas vazias
+        // somem; o servidor re-parseia fail-closed (from > to é erro).
+        ...(vigFrom || vigTo
+          ? {
+              vigencia: {
+                ...(vigFrom ? { from: vigFrom } : {}),
+                ...(vigTo ? { to: vigTo } : {}),
+              },
+            }
+          : {}),
         // Identidade de plano criado por preset SOBREVIVE ao round-trip do
         // save — sem isso o re-apply do preset duplicaria o plano.
         ...(props.config?.presetKey ? { presetKey: props.config.presetKey } : {}),
@@ -1016,6 +1029,29 @@ export function PlanEditor(props: PlanEditorProps) {
           <p className="text-muted-foreground text-xs">
             Mês de referência do realizado e das metas. Alterar exige
             Recalcular.
+          </p>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label>Vigência (meses de lançamento)</Label>
+          <div className="flex items-center gap-2">
+            <Input
+              type="month"
+              aria-label="Vigência a partir de"
+              value={vigFrom}
+              onChange={(e) => setVigFrom(e.target.value)}
+            />
+            <span className="text-muted-foreground text-xs">até</span>
+            <Input
+              type="month"
+              aria-label="Vigência até"
+              value={vigTo}
+              onChange={(e) => setVigTo(e.target.value)}
+            />
+          </div>
+          <p className="text-muted-foreground text-xs">
+            {vigFrom && vigTo && vigFrom > vigTo
+              ? "O mês final é anterior ao inicial."
+              : "Vazio = vale em todos os meses. Para outro critério em outro período (ou no passado), crie um plano com a vigência dele — cada plano guarda o próprio cálculo."}
           </p>
         </div>
         <label className="flex items-center gap-2 pt-6 text-sm">

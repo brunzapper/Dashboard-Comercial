@@ -58,6 +58,7 @@ import {
   explicitMemberIds,
   parseCompPlanConfig,
   resolveOperationMembers,
+  vigenciaLabel,
 } from "@/lib/comp/model";
 
 import { CompGrid } from "./comp-grid";
@@ -201,7 +202,13 @@ export function RemuneracaoManager(props: RemuneracaoManagerProps) {
           const explicit = explicitMemberIds(cfg, opMembers);
           members = explicit ? explicit.length : props.responsibles.length;
         }
-        return { id: p.id, name: p.name, active: p.active, members };
+        return {
+          id: p.id,
+          name: p.name,
+          active: p.active,
+          members,
+          vigencia: vigenciaLabel(cfg),
+        };
       }),
     [props.plans, props.operationMembersById, props.responsibles.length]
   );
@@ -267,6 +274,12 @@ export function RemuneracaoManager(props: RemuneracaoManagerProps) {
                   <span>
                     {p.name}
                     {!p.active ? " (inativo)" : ""}
+                    {p.vigencia ? (
+                      <span className="text-muted-foreground font-normal">
+                        {" "}
+                        · {p.vigencia}
+                      </span>
+                    ) : null}
                   </span>
                   {p.members != null ? (
                     <span

@@ -4606,6 +4606,22 @@ total opcional por plano.
   fail-open sem fontes resolvíveis ou campo sem applies_to. Motivação: campo
   de texto de OUTRA fonte (ex. "SDR da Reunião", de lead, num fator de
   vendas) era aceito, salvava e computava 0 em SILÊNCIO para todo membro.
+- **Vigência do plano e meta em período (03/12/2026).** `config.vigencia:
+  {from?, to?}` ("YYYY-MM", inclusivos, meses de LANÇAMENTO; ausente = todo
+  mês) é o que permite à MESMA pessoa/grupo ter planos diferentes em meses
+  diferentes e registrar o passado por outro critério sem reescrever o
+  presente: cada plano guarda a própria config e só entra nos meses que cobre
+  (`planCoversMonth`, `lib/comp/model.ts` — dono único; parse fail-closed,
+  from > to é erro). Filtra a Visão geral, o ramo do vendedor e o detalhamento
+  (`loadCompDetail`); Recalcular/Publicar fora da vigência são RECUSADOS (o
+  passado por outro critério = plano novo com a vigência dele). Sem migração
+  (jsonb); o save do editor RE-EMITE a chave (regra do presetKey). Vigências
+  sobrepostas são legítimas (grupos distintos). A meta já era linha de `goals`
+  por membro × mês; `saveTargetRange` só a grava numa faixa de meses chamando
+  `saveTarget` por mês (dono único da conversão apuração/goals/re-derive),
+  pulando meses fora da vigência (teto 36). Duplicar plano continua gerando
+  chaves de meta AUTO (metas não vazam entre planos). Fora do v1: contrato da
+  IA (`plano.vigencia`).
 - **Apuração sobre o mês anterior (31/07/2026).** `config.apuracao:
   "mes_anterior"` faz o lançamento do mês M (pagamento) apurar
   realizado/metas/taxas sobre M-1 — caso Zapper: a variável paga em Julho

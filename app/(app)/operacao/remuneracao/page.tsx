@@ -66,7 +66,7 @@ import {
   loadTargetsByMember,
   operationMembersFromScopes,
 } from "@/lib/comp/engine";
-import { parseCompPlanConfig } from "@/lib/comp/model";
+import { parseCompPlanConfig, planCoversMonth } from "@/lib/comp/model";
 import { loadCompSheetsWebappUrl } from "@/lib/comp/sheets-export";
 import {
   RemuneracaoManager,
@@ -148,7 +148,11 @@ export default async function RemuneracaoPage({
     ]);
     const ownIds = ((own ?? []) as { id: string }[]).map((r) => r.id);
     const canonId = ownIds.length > 0 ? canonicalOf(ownIds[0], canon) : null;
-    const plans = (plansData ?? []) as CompPlanClientRow[];
+    // Só os planos VIGENTES no mês (config.vigencia): a mesma pessoa pode ter
+    // planos diferentes em meses diferentes.
+    const plans = ((plansData ?? []) as CompPlanClientRow[]).filter((p) =>
+      planCoversMonth(parseCompPlanConfig(p.config), year, month)
+    );
 
     // Alvos do mês por plano (goals é org-wide legível; só o próprio canônico)
     // + taxas de moeda de alvo por plano (fast path {} p/ plano só-BRL).
@@ -260,7 +264,11 @@ export default async function RemuneracaoPage({
   // aba Plano o catálogo do editor e SÓ na "geral" os dados da visão geral.
   const wantsEditor = aba === "plano";
   const wantsOverview = aba === "geral";
-  const activePlans = plans.filter((p) => p.active);
+  // Visão geral: só planos ativos E vigentes no mês navegado.
+  const activePlans = plans.filter(
+    (p) =>
+      p.active && planCoversMonth(parseCompPlanConfig(p.config), year, month)
+  );
   const [
     opScopes,
     { data: entriesData },
