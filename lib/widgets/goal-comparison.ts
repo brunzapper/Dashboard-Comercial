@@ -1,4 +1,8 @@
-// Versão: 1.0 | Data: 08/12/2026
+// Versão: 1.1 | Data: 08/12/2026
+// v1.1 (08/12/2026): a comparação com meta DESENHA a meta em Barra/Linha
+//   (`drawsGoalLine` — série `__goal`, a mesma da antiga goalLine, que foi
+//   absorvida por esta base no construtor); "pace" com o alinhamento por dia
+//   útil ativo usa o MESMO N em todos os meses (paridade com a goalLine).
 // "Comparar com meta" (settings.comparison.base = "goal"): o valor comparado
 // de cada linha é a META cadastrada (goals) da métrica escolhida — não há
 // segunda consulta de registros. Resolvido no ENGINE (RPCs intocados) por
@@ -204,6 +208,23 @@ export interface GoalComparisonCtx {
   todayIso: string;
   /** Feriados — só exigidos no modo "pace" (o chamador carrega). */
   holidays?: Set<string> | null;
+  /**
+   * N do alinhamento "mesmo dia útil" quando ATIVO: no modo "pace" TODO mês
+   * conta até o N-ésimo dia útil (mesmo estágio do gráfico) — paridade com a
+   * goalLine "pace".
+   */
+  alignN?: number | null;
+}
+
+/** Fração "pace" com o N do alinhamento: min(1, N / dias úteis do mês). */
+export function alignedPaceFraction(
+  ym: YearMonth,
+  n: number,
+  holidays: Set<string>
+): number {
+  const total = businessDaysInMonth(ym.y, ym.m, holidays);
+  if (total <= 0) return 1;
+  return Math.min(1, Math.max(0, n / total));
 }
 
 /** Resolvedor memoizado de (escopo, mês) → meta. Falha degrada para null. */
@@ -238,15 +259,19 @@ async function goalForMonths(
   const values = await Promise.all(months.map((ym) => resolve(scope, ym)));
   const fractions =
     cmp.goalMode === "pace" && ctx.holidays
-      ? months.map((ym) => paceFraction(ym, ctx.todayIso, ctx.holidays!))
+      ? months.map((ym) =>
+          ctx.alignN != null
+            ? alignedPaceFraction(ym, ctx.alignN, ctx.holidays!)
+            : paceFraction(ym, ctx.todayIso, ctx.holidays!)
+        )
       : undefined;
   return sumMonthGoals(values, fractions);
 }
 
 /**
- * Anexa `row.__cmp[metric_<k>]` = meta de cada linha. Devolve false quando a
- * comparação não se aplica (sem chave de métrica) — o chamador não anexa o
- * metadado de comparação.
+ * Anexa `row.__cmp[metric_<k>]` = meta de cada linha. Devolve a chave da
+ * métrica comparada, ou null quando a comparação não se aplica (sem chave de
+ * meta) — o chamador não anexa o metadado de comparação.
  */
 export async function applyGoalComparison(
   supabase: SupabaseClient,
@@ -256,9 +281,9 @@ export async function applyGoalComparison(
   cmp: ComparisonSettings,
   period: Pick<DashboardPeriod, "from" | "to"> | null | undefined,
   ctx: GoalComparisonCtx
-): Promise<boolean> {
+): Promise<string | null> {
   const metric = cmp.goalMetric?.trim();
-  if (!metric || metricCount <= 0) return false;
+  if (!metric || metricCount <= 0) return null;
   const idx = Math.min(
     Math.max(0, Math.floor(cmp.goalMetricIndex ?? 0)),
     metricCount - 1
@@ -294,7 +319,20 @@ export async function applyGoalComparison(
       r.__cmp = { ...(r.__cmp ?? {}), [key]: value };
     })
   );
-  return true;
+  return key;
+}
+
+/** Gráficos que desenham a linha de meta (`__goal`). */
+export function drawsGoalLine(
+  visualType: string,
+  cmp: ComparisonSettings
+): boolean {
+  return (
+    cmp.goalLine !== false &&
+    (visualType === "barra" ||
+      visualType === "barra_horizontal" ||
+      visualType === "linha")
+  );
 }
 
 /** Meta de um escalar (Card de fórmula): escopo fixo × meses do período. */

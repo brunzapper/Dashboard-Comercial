@@ -14,7 +14,9 @@ vi.mock("@/lib/metas/resolve", () => ({
 import { comparisonLabel, comparisonSpec } from "./comparison";
 import {
   applyGoalComparison,
+  alignedPaceFraction,
   bucketGoalMonths,
+  drawsGoalLine,
   monthsBetween,
   paceFraction,
   periodGoalMonths,
@@ -94,6 +96,21 @@ describe("goal comparison — puros", () => {
   });
 });
 
+describe("linha de meta e pace alinhado", () => {
+  it("desenha a linha só em barra/linha e respeita goalLine:false", () => {
+    expect(drawsGoalLine("barra", cmp)).toBe(true);
+    expect(drawsGoalLine("linha", cmp)).toBe(true);
+    expect(drawsGoalLine("tabela", cmp)).toBe(false);
+    expect(drawsGoalLine("barra", { ...cmp, goalLine: false })).toBe(false);
+  });
+
+  it("pace com o N do alinhamento vale para todos os meses", () => {
+    const h = new Set<string>();
+    expect(alignedPaceFraction({ y: 2026, m: 1 }, 5, h)).toBeCloseTo(5 / 22);
+    expect(alignedPaceFraction({ y: 2026, m: 1 }, 40, h)).toBe(1);
+  });
+});
+
 describe("applyGoalComparison", () => {
   it("mês × responsável: cada linha recebe a meta da sua célula", async () => {
     goals.set("responsible||r1|2026-1", 100);
@@ -112,7 +129,7 @@ describe("applyGoalComparison", () => {
       { from: "2026-01-01", to: "2026-02-28" },
       ctx
     );
-    expect(ok).toBe(true);
+    expect(ok).toBe("metric_1");
     expect(rows.map((r) => r.__cmp?.metric_1)).toEqual([100, 120, null]);
   });
 
@@ -150,7 +167,7 @@ describe("applyGoalComparison", () => {
     const rows: WidgetRow[] = [{ metric_1: 1 }];
     expect(
       await applyGoalComparison(db, rows, [], 1, { enabled: true, base: "goal" }, null, ctx)
-    ).toBe(false);
+    ).toBeNull();
     expect(rows[0]!.__cmp).toBeUndefined();
   });
 

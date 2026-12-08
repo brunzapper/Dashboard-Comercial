@@ -1,4 +1,7 @@
-<!-- Versão: 1.55 | Data: 08/12/2026 -->
+<!-- Versão: 1.56 | Data: 08/12/2026 -->
+<!-- v1.56 (08/12/2026): "Comparação" e "Dia útil e meta" viraram UMA seção,
+     "Comparação e meta", com interruptor no cabeçalho; a meta é desenhada
+     como linha em Barra/Linha; a "Linha de meta" antiga abre convertida. -->
 <!-- v1.55 (08/12/2026): Comparação ganha a base "Meta" — compara com a meta
      cadastrada (mês a mês, por responsável/operação) e abre a grade de
      cadastro de valores direto do editor. -->
@@ -2355,10 +2358,12 @@ Lembre: seleções de filtro rápido são **compartilhadas** entre usuários
   **"Formato do grupo"**: "Herdar da dimensão (padrão)", um formato de bucket
   ou uma máscara de data (`dd/mm/aaaa`, `dd/mm/aa`, `mm/aa`).
 
-### 6.7 Seção "Dia útil e meta"
+### 6.7 Bloco "Meses e dia útil" (dentro de "Comparação e meta")
 
-Aparece em Barra/Linha e Tabela agregada (alinhamento) e Barra/Barra
-horizontal/Linha (meta). Três recursos independentes:
+Fica no fim da seção "Comparação e meta" (§6.8) e NÃO depende do interruptor
+dela. Aparece em Barra, Barra horizontal, Linha e Tabela agregada. Dois
+recursos independentes (a antiga "Linha de meta" virou a base "Meta" da
+comparação — item c abaixo):
 
 **a) "Janela de meses no card (períodos equivalentes)"** (`periodWindow`) —
 adiciona um dropdown NO CARD para o leitor trocar a janela de meses exibida,
@@ -2385,29 +2390,27 @@ Requisitos e efeitos:
 
 - Exige **dimensão de data mensal** ("Nome do mês", "Mês/ano" ou legado mês)
   e **período ativo**; sem isso é ignorado em silêncio (o editor avisa).
-- **Mutuamente exclusivo com Comparação** (§6.8): com o alinhamento ativo, a
-  comparação é ignorada — o próprio gráfico já é a comparação.
+- **Mutuamente exclusivo com a comparação de PERÍODO** (§6.8): com o
+  alinhamento ativo, as bases de período são ignoradas — o próprio gráfico já
+  é a comparação. A base "Meta" continua valendo (no modo "Proporcional aos
+  dias úteis" todos os meses usam o mesmo N do alinhamento).
 - O N usado sai no card como badge **"Nº dia útil"**.
 - Ignorado quando a dimensão usa "Agrupar período".
 
-**c) "Linha de meta no gráfico"** (`goalLine`; só Barra e Linha) — desenha a
-meta cadastrada (§2.4) como linha:
+**c) Linha de meta** — agora é a base **"Meta"** da comparação (§6.8), com
+"Desenhar a meta como linha no gráfico" ligado por padrão em Barra/Linha.
+Widget antigo com `goalLine` (e sem comparação) abre no editor já convertido;
+ao salvar, grava `comparison` base `goal` e remove `goalLine`. Se o widget
+tinha a linha antiga JUNTO com uma comparação de período, a linha é mantida e
+o bloco oferece **"Remover a linha antiga"**. Por JSON/preset `goalLine`
+segue aceito (o engine ainda o desenha).
 
-- **"Métrica da meta"**: chave do cadastro de metas (padrão `mrr`; embutidas
-  `mrr` e `clientes` + personalizadas).
-- **"Modo"**: "Meta mensal cheia" (`monthly`, padrão) ou "Ritmo (ideal por
-  dia útil)" (`pace` — meta ÷ dias úteis do mês × N, acompanhando o
-  alinhamento por dia útil quando ativo).
-- **"Rótulo"** (padrão "Meta") e **"Cor"** (opcional).
-- Também exige dimensão mensal + período ativo. (Por JSON/preset a meta pode
-  ainda ser escopada a uma operação/responsável específico.)
-
-### 6.8 Seção "Comparação" (variação vs outro período)
+### 6.8 Seção "Comparação e meta" (variação vs outro período ou vs meta)
 
 Disponível em Tabela agregada, Barra, Barra horizontal, Linha, Pizza, Funil e
 Card. Configura `settings.comparison`:
 
-- **"Comparar com um período de comparação"** — liga/desliga.
+- **Interruptor no cabeçalho da seção** — liga/desliga a comparação.
 - **"Comparar com"** (lista completa):
 
 | Rótulo | Chave | Base de comparação |
@@ -2440,6 +2443,10 @@ Card. Configura `settings.comparison`:
 
 **Comparar com meta** (base "Meta", `goal`) — campos próprios:
 
+- **"Desenhar a meta como linha no gráfico"** (`goalLine`, só Barra/Linha;
+  ligado por padrão) + **"Rótulo da linha"** (`goalLineLabel`, padrão "Meta")
+  e **"Cor"** (`goalLineColor`) — linha tracejada com a meta de cada barra.
+  Desligado, a meta aparece só na variação/dica.
 - **"Meta"** (`goalMetric`): a métrica de meta (chave do registry de
   Configurações → Metas). "+ Nova métrica de meta…" cria uma na hora (com a
   opção "Valores em R$"; só administrador).

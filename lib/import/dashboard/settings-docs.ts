@@ -299,11 +299,12 @@ export const WIDGET_SETTINGS_DOC = {
   "goalMetric": "mrr",                     // só base "goal": chave de meta (Configurações → Metas); compara com a meta por mês (dim mensal) e por responsável/operação (dim correspondente); outras dims = "—"
   "goalMetricIndex": 0,                    // só "goal": índice da métrica do widget comparada com a meta (default 0)
   "goalMode": "full",                      // só "goal": full | pace (mês corrente proporcional aos dias úteis)
-  "goalScope": "auto"                      // só "goal": auto (meta total) | operation | responsible (exige goalOperationId/goalResponsibleId — UUID; prefira auto)
+  "goalScope": "auto",                     // só "goal": auto (meta total) | operation | responsible (exige goalOperationId/goalResponsibleId — UUID; prefira auto)
+  "goalLine": true, "goalLineLabel": "Meta", "goalLineColor": "#94a3b8"  // só "goal" em barra/linha: desenha a meta como linha tracejada (default true); prefira isto a settings.goalLine
 },`,
   businessDayAlign: `"businessDayAlign": { "enabled": true, "reference": "today" },  // "today"|"period_end"`,
   periodWindow: `"periodWindow": { "options": ["3m","6m","12m"], "default": "6m", "showAlignToggle": true },  // chaves: ${enumKeys(PERIOD_WINDOW_LABELS)}`,
-  goalLine: `"goalLine": { "enabled": true, "metric": "mrr", "mode": "pace", "label": "Meta" },  // mode: monthly|pace; só barra/linha`,
+  goalLine: `"goalLine": { "enabled": true, "metric": "mrr", "mode": "pace", "label": "Meta" },  // LEGADO (use comparison base "goal"); mode: monthly|pace; só barra/linha`,
   mode: `"mode": "meta",                            // Card especial (kpi): "meta" (compara com a meta cadastrada) | "ratio" (razão numerador/denominador) | "data_atual" (mostra o dia de hoje)`,
   metric: `"metric": "mrr", "scope": "global", "period": "month",          // config do Card de meta`,
   scope: null, // documentado na linha de `metric` (Card de meta)

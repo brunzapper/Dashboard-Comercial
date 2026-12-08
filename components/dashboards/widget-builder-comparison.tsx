@@ -1,5 +1,10 @@
 "use client";
-// Versão: 1.2 | Data: 08/12/2026
+// Versão: 1.3 | Data: 08/12/2026
+// v1.3 (08/12/2026): seção virou "Comparação e meta" — interruptor no
+//   cabeçalho (sai o checkbox "Comparar com um período de comparação"), a
+//   meta é DESENHADA em Barra/Linha (linha tracejada; absorveu a antiga
+//   "Linha de meta") e o bloco "Meses e dia útil" (janela + alinhamento) vive
+//   dentro desta seção (children).
 // v1.2 (08/12/2026): base "Meta" (Comparar com meta) — escolhe a métrica de
 //   meta (cria na hora), a métrica do widget comparada, meta cheia × ritmo do
 //   dia útil, o escopo fixo e abre a grade de cadastro mês a mês (Total / por
@@ -55,6 +60,8 @@ export function ComparisonSection({
   visualType,
   excludeWindowBases,
   metricLabels,
+  bdAlignOn,
+  children,
 }: {
   value: ComparisonSettings;
   onChange: (v: ComparisonSettings) => void;
@@ -63,6 +70,10 @@ export function ComparisonSection({
   metricLabels?: string[];
   /** Card de fórmula: escalar único não comporta média/mediana por bucket. */
   excludeWindowBases?: boolean;
+  /** "Alinhar meses pelo mesmo dia útil" ligado (anula as bases de período). */
+  bdAlignOn?: boolean;
+  /** Bloco "Meses e dia útil" (independente do interruptor). */
+  children?: React.ReactNode;
 }) {
   const patch = (p: Partial<ComparisonSettings>) => onChange({ ...value, ...p });
   const bases = excludeWindowBases
@@ -92,16 +103,20 @@ export function ComparisonSection({
   return (
     <BuilderSection
       value="comparacao"
-      title="Comparação"
+      title="Comparação e meta"
       badge={value.enabled ? COMPARISON_BASE_LABELS[base] : null}
+      toggle={{
+        checked: value.enabled ?? false,
+        onChange: (v) => patch({ enabled: v }),
+        label: value.enabled ? "Desligar a comparação" : "Ligar a comparação",
+      }}
     >
-      <label className="flex items-center gap-2 text-sm">
-        <Checkbox
-          checked={value.enabled ?? false}
-          onCheckedChange={(v) => patch({ enabled: v === true })}
-        />
-        Comparar com um período de comparação
-      </label>
+      {!value.enabled ? (
+        <p className="text-muted-foreground text-xs">
+          Ligue no interruptor acima para comparar com um período anterior ou
+          com a meta cadastrada.
+        </p>
+      ) : null}
       {value.enabled ? (
         <>
           {isGoal ? null : (
@@ -110,6 +125,13 @@ export function ComparisonSection({
               período&quot; não há base de comparação e ela fica indisponível.
             </p>
           )}
+          {bdAlignOn && !isGoal ? (
+            <p className="text-destructive text-xs">
+              Com &quot;Alinhar meses pelo mesmo dia útil&quot; ligado, a
+              comparação com período é ignorada (o próprio gráfico já compara
+              os meses). A comparação com meta continua valendo.
+            </p>
+          ) : null}
           <div className="flex flex-col gap-1.5">
             <Label>Comparar com</Label>
             <Select
@@ -133,6 +155,7 @@ export function ComparisonSection({
               value={value}
               patch={patch}
               metricLabels={metricLabels ?? []}
+              drawsLine={isBarLine}
             />
           ) : null}
           {isWindow ? (
@@ -310,6 +333,7 @@ export function ComparisonSection({
           ) : null}
         </>
       ) : null}
+      {children}
     </BuilderSection>
   );
 }
@@ -323,10 +347,13 @@ function GoalComparisonFields({
   value,
   patch,
   metricLabels,
+  drawsLine,
 }: {
   value: ComparisonSettings;
   patch: (p: Partial<ComparisonSettings>) => void;
   metricLabels: string[];
+  /** Barra/Linha: oferece desenhar a meta como linha tracejada. */
+  drawsLine: boolean;
 }) {
   const registry = useGoalMetrics();
   // Métricas criadas aqui nesta sessão (o registry do layout só atualiza no
@@ -496,6 +523,44 @@ function GoalComparisonFields({
           </p>
         </HelpHint>
       </p>
+
+      {drawsLine ? (
+        <>
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={value.goalLine !== false}
+              onCheckedChange={(v) => patch({ goalLine: v === true })}
+            />
+            Desenhar a meta como linha no gráfico
+          </label>
+          {value.goalLine !== false ? (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="flex flex-col gap-1.5">
+                <Label>Rótulo da linha</Label>
+                <Input
+                  value={value.goalLineLabel ?? ""}
+                  placeholder="Meta"
+                  onChange={(e) =>
+                    patch({ goalLineLabel: e.target.value || undefined })
+                  }
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label>Cor (opcional)</Label>
+                <Input
+                  value={value.goalLineColor ?? ""}
+                  placeholder="#94a3b8"
+                  onChange={(e) =>
+                    patch({
+                      goalLineColor: e.target.value.trim() || undefined,
+                    })
+                  }
+                />
+              </div>
+            </div>
+          ) : null}
+        </>
+      ) : null}
 
       {metricLabels.length > 1 ? (
         <div className="flex flex-col gap-1.5">

@@ -2381,7 +2381,14 @@ invariantes 9/10).
   meses do período). Os renderizadores não mudam (lêem `__cmp`). A grade de
   cadastro do construtor (`GoalValuesSheet` → `goal-grid-actions.ts`) escreve
   SÓ por `upsertGoalTarget`/`deleteGoalTarget` (célula vazia exclui; gate
-  admin + área `metas`). RPCs INTOCADOS.
+  admin + área `metas`). Em Barra/Linha a meta também vira a linha
+  tracejada `__goal` (`drawsGoalLine`; `comparison.goalLine !== false`) — sem
+  ela a comparação só aparecia na dica. A goalLine antiga foi ABSORVIDA no
+  construtor (abre convertida; `settings.goalLine` segue lida pelo engine p/
+  presets/JSON e vence se ainda estiver ligada). "pace" com o alinhamento por
+  dia útil ativo usa o N do align em todos os meses. A UI é UMA seção,
+  "Comparação e meta", com interruptor no cabeçalho (`BuilderSection.toggle`)
+  e o bloco "Meses e dia útil" dentro. RPCs INTOCADOS.
 - **Base de comparação `previous_period_bd`**: período anterior com o `to`
   recortado no N-ésimo dia útil do último mês do range ("vs. mês anterior no
   mesmo dia útil" dos KPIs). `comparisonSpec` segue pura — o contexto
