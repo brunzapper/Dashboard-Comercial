@@ -1,5 +1,7 @@
 "use client";
-// Versão: 1.3 | Data: 08/12/2026
+// Versão: 1.4 | Data: 08/12/2026
+// v1.4 (08/12/2026): "Posição da meta" (ghostPlacement) — ao lado ou atrás
+//   da barra, com o realizado preenchendo a meta.
 // v1.3 (08/12/2026): seção virou "Comparação e meta" — interruptor no
 //   cabeçalho (sai o checkbox "Comparar com um período de comparação"), a
 //   meta é DESENHADA em Barra/Linha (linha tracejada; absorveu a antiga
@@ -330,6 +332,34 @@ export function ComparisonSection({
                 ? "Série da meta no gráfico (fantasma)"
                 : "Série do período de comparação no gráfico (fantasma)"}
             </label>
+          ) : null}
+          {(visualType === "barra" || visualType === "barra_horizontal") &&
+          (value.ghostSeries ?? value.showBaseValue ?? false) ? (
+            <div className="space-y-1">
+              <Label className="text-xs">
+                {isGoal ? "Posição da meta" : "Posição da série de comparação"}
+              </Label>
+              <Select
+                value={value.ghostPlacement ?? "side"}
+                onValueChange={(v) =>
+                  patch({
+                    ghostPlacement: v === "behind" ? "behind" : undefined,
+                  })
+                }
+              >
+                <SelectTrigger className="h-8">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="side">Ao lado da barra</SelectItem>
+                  <SelectItem value="behind">
+                    {isGoal
+                      ? "Atrás da barra — o realizado preenche a meta"
+                      : "Atrás da barra — o atual preenche a comparação"}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           ) : null}
           {isBarLine && visualType !== "linha" ? (
             <label className="flex items-center gap-2 text-sm">

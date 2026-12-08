@@ -1,4 +1,5 @@
-<!-- Versão: 1.59 | Data: 08/12/2026 -->
+<!-- Versão: 1.60 | Data: 08/12/2026 -->
+<!-- v1.60 (08/12/2026): "Posição da meta" (ghostPlacement: ao lado | atrás). -->
 <!-- v1.59 (08/12/2026): "Separar a 2ª dimensão em séries" (splitSeries). -->
 <!-- v1.58 (08/12/2026): comparar com meta vale também com "Agrupar período". -->
 <!-- v1.57 (08/12/2026): metas INTEGRADAS — "+ Nova meta" no gráfico cria um
@@ -2994,6 +2995,9 @@ aparência. As seções variam por tipo. Além disso, tabelas e gráficos aceita
   mês, uma barra por vendedor. Com "Comparação e meta" na base **Meta** e
   "exibir valor" ligado, a meta de cada vendedor aparece como barra clara
   colada à dele; empilhando, a linha tracejada é a soma das metas.
+  Em **"Posição da meta"** (`comparison.ghostPlacement`), "Atrás da barra"
+  desenha a meta ATRÁS da barra realizada, no mesmo lugar e com contorno
+  tracejado — o realizado "preenche" a meta até onde chegou.
 - **"Empilhar as séries (barras empilhadas)"** (2+ métricas, ou 2ª dimensão
   em séries).
 - **"Colorir barras por categoria (paleta)"** (Barra com série única) +
