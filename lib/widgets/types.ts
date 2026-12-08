@@ -804,6 +804,10 @@ export interface ComparisonSettings {
   invertColors?: boolean; // queda = verde (métricas tipo churn)
   tablePlacement?: "inline" | "column"; // tabela agregada; default "inline"
   ghostSeries?: boolean; // gráficos: série do período de comparação
+  // Barras (08/12/2026): onde a série fantasma fica — "side" (padrão, ao lado
+  // da barra) ou "behind" (ATRÁS dela, no mesmo lugar: a barra realizada
+  // "preenche" a meta/o período comparado). Só barra/barra_horizontal.
+  ghostPlacement?: "side" | "behind";
   chartLabels?: boolean; // gráficos: rótulo de variação nos pontos/barras
   // Texto do rótulo ("vs. período anterior…") no Card/KPI (26/07/2026):
   // ausente = herda DashboardSettings.hideComparisonLabels; true oculta SÓ o

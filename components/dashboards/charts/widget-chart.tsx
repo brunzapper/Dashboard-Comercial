@@ -1,4 +1,7 @@
-// Versão: 3.11 | Data: 08/12/2026
+// Versão: 3.12 | Data: 08/12/2026
+// v3.12 (08/12/2026): `comparison.ghostPlacement = "behind"` — a barra
+//   fantasma (meta/comparação) fica ATRÁS da barra realizada, no mesmo lugar
+//   (eixo de categorias oculto "ov"), e o realizado a "preenche".
 // v3.11 (08/12/2026): `appearance.splitSeries` — a 2ª dimensão vira séries
 //   (buildDimSeriesPivot): Mês no eixo e um vendedor por barra, com a barra
 //   fantasma da meta de cada um colada à dele (lado a lado).
@@ -1972,6 +1975,11 @@ export const WidgetChart = memo(function WidgetChart({
   // Recharts não desenha <Line>); sem meta, BarChart original — troca
   // condicional p/ zero risco de regressão nos widgets existentes.
   const BarContainer = goal ? ComposedChart : BarChart;
+  // Fantasma ATRÁS da barra (comparison.ghostPlacement = "behind"): as
+  // fantasmas vão num eixo de categorias OCULTO e idêntico ("ov") — mesmo
+  // número de barras por categoria, então cada uma cai exatamente sob a sua
+  // série e a barra realizada (desenhada depois) a "preenche".
+  const ghostBehind = ghost && cmp?.settings.ghostPlacement === "behind";
   return wrapCat(
     <BarContainer
       data={chartRows}
@@ -1989,10 +1997,14 @@ export const WidgetChart = memo(function WidgetChart({
         <>
           <XAxis type="number" {...axisProps} tickFormatter={yTickFormatter} />
           <YAxis type="category" dataKey={dimKey} {...axisProps} width={axisWCat} />
+          {ghostBehind ? (
+            <YAxis yAxisId="ov" type="category" dataKey={dimKey} hide />
+          ) : null}
         </>
       ) : (
         <>
           <XAxis dataKey={dimKey} {...axisProps} />
+          {ghostBehind ? <XAxis xAxisId="ov" dataKey={dimKey} hide /> : null}
           <YAxis
             yAxisId="left"
             {...axisProps}
@@ -2036,6 +2048,17 @@ export const WidgetChart = memo(function WidgetChart({
           <Bar
               key={s.cmpKey}
               {...(horizontal ? {} : { yAxisId: axisOf(s.metricKey) })}
+              {...(ghostBehind
+                ? horizontal
+                  ? { yAxisId: "ov" }
+                  : { xAxisId: "ov" }
+                : {})}
+              {...(ghostBehind
+                ? {
+                    stroke: seriesColor(s.dataKey, s.baseIndex),
+                    strokeDasharray: "4 3",
+                  }
+                : {})}
               {...(pivotStacked
                 ? { stackId: `cmp:${s.metricKey}` }
                 : ap.stacked
@@ -2157,7 +2180,7 @@ export const WidgetChart = memo(function WidgetChart({
           </Bar>
         );
               };
-        if (ghost && pivot?.kind === "dim" && !pivotStacked)
+        if (ghost && !ghostBehind && pivot?.kind === "dim" && !pivotStacked)
           return plotSeries.flatMap((s) => [ghostBar(s), seriesBar(s)]);
         return [
           ...(ghost ? plotSeries.map(ghostBar) : []),

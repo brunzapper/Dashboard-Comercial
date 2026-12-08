@@ -295,6 +295,7 @@ export const WIDGET_SETTINGS_DOC = {
   "style": "both",                         // color | arrow | both
   "showBaseValue": false, "invertColors": false,
   "ghostSeries": false, "chartLabels": false,
+  "ghostPlacement": "side",                // barras com ghostSeries: side (ao lado) | behind (atrás — o realizado preenche a meta)
   "hideLabel": false,                      // Card: texto "vs. período…" — omitir = herda o padrão do dashboard; true oculta SÓ o texto (badge fica); false força exibir
   "tablePlacement": "inline",              // tabela: inline | column
   "goalMetric": "mrr",                     // só base "goal": chave de meta (Configurações → Metas); compara com a meta por mês (dim mensal) e por responsável/operação (dim correspondente); outras dims = "—"

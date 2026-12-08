@@ -2219,6 +2219,10 @@ Reunião* e a sub Leads/Clientes Lite → *Data da mudança de etapa*.
     lado a barra fantasma de cada série é intercalada à dela e a linha `__goal`
     some (não há uma meta única); empilhado, `__goal` é a soma. Engine/RPCs
     intocados.
+  - **Fantasma atrás da barra (`comparison.ghostPlacement = "behind"`)**:
+    as barras fantasmas vão num eixo de categorias OCULTO e idêntico (`"ov"`)
+    — com o mesmo número de barras por categoria, cada uma cai sob a sua série
+    e a barra realizada, desenhada depois, a "preenche". Só barras.
   - **"stacked"** (ausente = default) e **"grouped"**: o engine mantém a fonte
     como dimensão LÍDER (`dim_1` = "Base", dims reais deslocadas) e carimba
     `WidgetData.subSeries.mode`; o CHART pivota (`buildSubSeriesPivot`,
