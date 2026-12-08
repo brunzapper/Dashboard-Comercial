@@ -2212,6 +2212,13 @@ Reunião* e a sub Leads/Clientes Lite → *Data da mudança de etapa*.
   branch multi-perna apresenta as pernas — seletor "Exibição das sub-bases" no
   builder (seção Bases), visível só quando há pernas extras num visual que as
   plota (barra/barra_horizontal/linha/tabela).
+  - **2ª dimensão como séries (`appearance.splitSeries`, 08/12/2026)**: o
+    MESMO pivot (`buildDimSeriesPivot`) sem pernas — barra/linha com
+    EXATAMENTE 2 dims; categorias = `dim_1`, uma série por valor de `dim_2`.
+    `__cmp` (inclusive a META por linha da base `goal`) segue por série; lado a
+    lado a barra fantasma de cada série é intercalada à dela e a linha `__goal`
+    some (não há uma meta única); empilhado, `__goal` é a soma. Engine/RPCs
+    intocados.
   - **"stacked"** (ausente = default) e **"grouped"**: o engine mantém a fonte
     como dimensão LÍDER (`dim_1` = "Base", dims reais deslocadas) e carimba
     `WidgetData.subSeries.mode`; o CHART pivota (`buildSubSeriesPivot`,

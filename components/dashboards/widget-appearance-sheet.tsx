@@ -1146,7 +1146,17 @@ export function WidgetAppearanceSheet({
                         }
                       />
                     ) : null}
-                    {metrics.length >= 2 ? (
+                    {data.dimensions.length === 2 ? (
+                      <CheckRow
+                        label={`Separar "${data.dimensions[1]?.label ?? "2ª dimensão"}" em séries (uma barra por valor em cada "${data.dimensions[0]?.label ?? "categoria"}")`}
+                        checked={ap.splitSeries ?? false}
+                        onChange={(c) =>
+                          patch({ splitSeries: c ? true : undefined })
+                        }
+                      />
+                    ) : null}
+                    {metrics.length >= 2 ||
+                    (ap.splitSeries && data.dimensions.length === 2) ? (
                       <CheckRow
                         label="Empilhar as séries (barras empilhadas)"
                         checked={ap.stacked ?? false}

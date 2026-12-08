@@ -1,4 +1,10 @@
-// Versão: 1.0 | Data: 24/07/2026
+// Versão: 1.1 | Data: 08/12/2026
+// v1.1 (08/12/2026): `buildDimSeriesPivot` — o MESMO pivot para a 2ª
+//   DIMENSÃO do widget (AppearanceSettings.splitSeries): a 1ª dim fica no eixo
+//   (ex.: Mês) e cada valor da 2ª vira uma série (ex.: um vendedor por barra,
+//   lado a lado ou empilhados). A comparação (inclusive a META de cada linha,
+//   comparison.base = "goal") segue por série; a linha de meta `__goal` vira a
+//   SOMA das metas quando empilhado e some lado a lado (seria a de um só).
 // Pivot das pernas de sub-base p/ os gráficos (modos "stacked"/"grouped" de
 // WidgetSettings.subSeriesMode): o branch multi-perna do engine emite a Base
 // como dimensão LÍDER (dim_1) e a dimensão real desce p/ dim_2 — mas os
@@ -32,6 +38,11 @@ export interface SubSeriesPivot {
   series: SubSeriesEntry[]; // métrica-major (as bases de uma métrica = 1 stack)
   // dataKey|cmpKey sintético → metric_<n> (formatação resolve pela métrica).
   keyMap: Record<string, string>;
+  // v1.1: false = a linha de meta não se aplica a este pivot (2ª dimensão lado
+  // a lado — cada série tem a própria meta, exibida pela comparação).
+  goalLine: boolean;
+  // v1.1: origem — "sub" (pernas de sub-base) ou "dim" (2ª dimensão).
+  kind: "sub" | "dim";
 }
 
 // Chave do TOTAL da categoria (soma entre bases) por métrica — rank do top-N
@@ -58,14 +69,53 @@ function addNum(prev: unknown, v: unknown): number | null {
  */
 export function buildSubSeriesPivot(data: WidgetData): SubSeriesPivot | null {
   if (!data.subSeries || data.dimensions.length < 2) return null;
-  const catKey = data.dimensions[1].key;
+  return pivotSeries(data, {
+    seriesKey: data.dimensions[0].key,
+    catKey: data.dimensions[1].key,
+    mode: data.subSeries.mode,
+    goal: "first",
+    kind: "sub",
+  });
+}
+
+/**
+ * v1.1: 2ª dimensão como séries (AppearanceSettings.splitSeries). Exige
+ * EXATAMENTE 2 dimensões; a 1ª é o eixo de categorias. Sem isso, null (caminho
+ * clássico).
+ */
+export function buildDimSeriesPivot(
+  data: WidgetData,
+  mode: "stacked" | "grouped"
+): SubSeriesPivot | null {
+  if (data.subSeries || data.dimensions.length !== 2) return null;
+  return pivotSeries(data, {
+    seriesKey: data.dimensions[1].key,
+    catKey: data.dimensions[0].key,
+    mode,
+    // Meta de cada linha é a da SÉRIE (vendedor): empilhado, a linha é a soma
+    // (o total da barra); lado a lado não há uma linha única que sirva.
+    goal: mode === "stacked" ? "sum" : "none",
+    kind: "dim",
+  });
+}
+
+function pivotSeries(
+  data: WidgetData,
+  opts: {
+    seriesKey: string;
+    catKey: string;
+    mode: "stacked" | "grouped";
+    goal: "first" | "sum" | "none";
+    kind: "sub" | "dim";
+  }
+): SubSeriesPivot | null {
+  const { seriesKey, catKey } = opts;
   const rows = data.rows;
 
-  // Bases (valores de dim_1) na ordem de 1ª ocorrência — o engine concatena as
-  // pernas em ordem, então a ordem das séries segue a seleção de fontes.
+  // Séries (valores da dim de série) na ordem de 1ª ocorrência.
   const baseIdx = new Map<string, number>();
   for (const r of rows) {
-    const b = String(r.dim_1 ?? "—");
+    const b = String(r[seriesKey] ?? "—");
     if (!baseIdx.has(b)) baseIdx.set(b, baseIdx.size);
   }
   const nBases = baseIdx.size;
@@ -95,7 +145,7 @@ export function buildSubSeriesPivot(data: WidgetData): SubSeriesPivot | null {
   const outRows: WidgetRow[] = [];
   const accByCat = new Map<string, WidgetRow>();
   for (const r of rows) {
-    const bi = baseIdx.get(String(r.dim_1 ?? "—"))!;
+    const bi = baseIdx.get(String(r[seriesKey] ?? "—"))!;
     const catRaw = r[catKey] ?? null;
     const ck = String(catRaw ?? "—");
     let acc = accByCat.get(ck);
@@ -130,9 +180,23 @@ export function buildSubSeriesPivot(data: WidgetData): SubSeriesPivot | null {
         acc.__money = money;
       }
     });
-    // Meta do bucket: a mesma meta global repetida por perna — 1º não-nulo.
-    if (acc.__goal == null && r.__goal != null) acc.__goal = r.__goal;
+    // Meta do bucket. Sub-bases: a mesma meta global repetida por perna — 1º
+    // não-nulo. 2ª dimensão empilhada: a soma das metas das séries.
+    if (opts.goal === "first") {
+      if (acc.__goal == null && r.__goal != null) acc.__goal = r.__goal;
+    } else if (opts.goal === "sum") {
+      if (r.__goal != null || "__goal" in acc)
+        acc.__goal = addNum(acc.__goal, r.__goal);
+    }
   }
 
-  return { mode: data.subSeries.mode, catKey, rows: outRows, series, keyMap };
+  return {
+    mode: opts.mode,
+    catKey,
+    rows: outRows,
+    series,
+    keyMap,
+    goalLine: opts.goal !== "none",
+    kind: opts.kind,
+  };
 }

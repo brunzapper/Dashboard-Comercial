@@ -1,4 +1,5 @@
-<!-- Versão: 1.58 | Data: 08/12/2026 -->
+<!-- Versão: 1.59 | Data: 08/12/2026 -->
+<!-- v1.59 (08/12/2026): "Separar a 2ª dimensão em séries" (splitSeries). -->
 <!-- v1.58 (08/12/2026): comparar com meta vale também com "Agrupar período". -->
 <!-- v1.57 (08/12/2026): metas INTEGRADAS — "+ Nova meta" no gráfico cria um
      INDICADOR; a meta de vários meses segue a regra do indicador (soma/
@@ -2987,7 +2988,14 @@ aparência. As seções variam por tipo. Além disso, tabelas e gráficos aceita
   com mais ou menos vão entre elas.
 - **"Limite de categorias (Top-N)"** + **"Agrupar o resto em 'Outros'"**
   (padrão ligado). Em Pizza/Funil: "Limite de fatias" (padrão 5).
-- **"Empilhar as séries (barras empilhadas)"** (2+ métricas).
+- **"Separar … em séries"** (`splitSeries`, barra com EXATAMENTE 2
+  dimensões): a 1ª dimensão fica no eixo e cada valor da 2ª vira uma série com
+  cor e legenda próprias — ex.: Mês (nome do mês) → Responsável dá, em cada
+  mês, uma barra por vendedor. Com "Comparação e meta" na base **Meta** e
+  "exibir valor" ligado, a meta de cada vendedor aparece como barra clara
+  colada à dele; empilhando, a linha tracejada é a soma das metas.
+- **"Empilhar as séries (barras empilhadas)"** (2+ métricas, ou 2ª dimensão
+  em séries).
 - **"Colorir barras por categoria (paleta)"** (Barra com série única) +
   escolha de paleta.
 - **"Ordenação das categorias"** (quando o eixo não é cronológico): Padrão /
