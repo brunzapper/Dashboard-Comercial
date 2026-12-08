@@ -295,7 +295,11 @@ export const WIDGET_SETTINGS_DOC = {
   "showBaseValue": false, "invertColors": false,
   "ghostSeries": false, "chartLabels": false,
   "hideLabel": false,                      // Card: texto "vs. período…" — omitir = herda o padrão do dashboard; true oculta SÓ o texto (badge fica); false força exibir
-  "tablePlacement": "inline"               // tabela: inline | column
+  "tablePlacement": "inline",              // tabela: inline | column
+  "goalMetric": "mrr",                     // só base "goal": chave de meta (Configurações → Metas); compara com a meta por mês (dim mensal) e por responsável/operação (dim correspondente); outras dims = "—"
+  "goalMetricIndex": 0,                    // só "goal": índice da métrica do widget comparada com a meta (default 0)
+  "goalMode": "full",                      // só "goal": full | pace (mês corrente proporcional aos dias úteis)
+  "goalScope": "auto"                      // só "goal": auto (meta total) | operation | responsible (exige goalOperationId/goalResponsibleId — UUID; prefira auto)
 },`,
   businessDayAlign: `"businessDayAlign": { "enabled": true, "reference": "today" },  // "today"|"period_end"`,
   periodWindow: `"periodWindow": { "options": ["3m","6m","12m"], "default": "6m", "showAlignToggle": true },  // chaves: ${enumKeys(PERIOD_WINDOW_LABELS)}`,

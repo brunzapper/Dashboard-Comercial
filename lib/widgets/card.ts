@@ -1,3 +1,6 @@
+// Versão: 1.2 | Data: 08/12/2026
+// v1.2 (08/12/2026): Card de fórmula compara com META (comparison.base =
+//   "goal" — resolveGoalComparisonTotal, escopo fixo × meses do período).
 // Versão: 1.1 | Data: 20/07/2026
 // v1.1 (20/07/2026): sem o param do mapa global de unificados — runWidget e
 //   runCalculatedWidget montam o mapa POR PERNA a partir das correspondências
@@ -31,6 +34,10 @@ import { BUILTIN_SOURCES, type SourceDef } from "@/lib/sources";
 import { loadNonWorkingDays } from "@/lib/config/non-working-days";
 import { todayBrasiliaIso } from "@/lib/date/today";
 import { comparisonLabel, comparisonSpec } from "./comparison";
+import {
+  isGoalComparison,
+  resolveGoalComparisonTotal,
+} from "./goal-comparison";
 import { fetchFkLabels, runWidget } from "./engine";
 import { runCalculatedWidget } from "./formula-metric";
 import { runRecordList } from "./record-list";
@@ -272,6 +279,22 @@ export async function runCardWidget(
     // são razões (intensivas) — média/mediana por bucket não se aplica.
     const cmp = config.settings?.comparison;
     const cmpBase = cmp?.base ?? "previous_period";
+    // Comparar com META (08/12/2026): o escalar compara com a meta do escopo
+    // fixo somada nos meses do período — sem segunda rodada da fórmula.
+    const goalCmp = isGoalComparison(cmp)
+      ? await (async () => {
+          let holidays: Set<string> | null = null;
+          if (cmp.goalMode === "pace") {
+            holidays = await loadNonWorkingDays(supabase).catch(
+              () => new Set<string>()
+            );
+          }
+          return resolveGoalComparisonTotal(supabase, cmp, period, {
+            todayIso: todayBrasiliaIso(),
+            holidays,
+          }).catch(() => undefined);
+        })()
+      : undefined;
     let cmpSpec =
       cmp?.enabled && cmpBase !== "window_avg" && cmpBase !== "window_median"
         ? comparisonSpec(period, cmp)
@@ -318,6 +341,30 @@ export async function runCardWidget(
         : r.currency
           ? formatMoney(r.value, r.currency, decimals)
           : fmt(r.value, decimals));
+    if (goalCmp !== undefined && cmp) {
+      return {
+        ...empty,
+        comparison: {
+          base: "goal",
+          from: period?.from ?? "",
+          to: period?.to ?? "",
+          label: comparisonLabel(cmp, null),
+          settings: cmp,
+        },
+        card: {
+          mode,
+          valueText: wrap(fmtCalc(res)),
+          subText: card.secondaryText,
+          value: res.value,
+          cmpValue: goalCmp,
+          cmpValueText:
+            goalCmp == null
+              ? "—"
+              : wrap(fmtCalc({ value: goalCmp, currency: res.currency })),
+          currency: res.currency,
+        },
+      };
+    }
     return {
       ...empty,
       ...(cmpSpec && cmp && cmpRes !== undefined

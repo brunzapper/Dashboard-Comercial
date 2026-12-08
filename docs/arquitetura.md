@@ -1,4 +1,5 @@
-<!-- Versão: 3.7 | Data: 19/11/2026 -->
+<!-- Versão: 3.8 | Data: 08/12/2026 -->
+<!-- v3.8 (08/12/2026): §4.1 — base de comparação "goal" (Comparar com meta) + grade de metas mês a mês no construtor. -->
 <!-- v3.7 (19/11/2026): §4.29 — tabela de registros usa rótulo e opções da Base (edição inline da Fase do negócio). -->
 <!-- v3.6 (19/11/2026): §4.29 completo — fases 2–6 do esquema por Base (trigger, rótulo de UI do Bitrix, fases por pipeline, página da Base, CSV "é o mesmo dado?", FieldPicker, Métricas salvas). -->
 <!-- v3.5 (19/11/2026): §4.29 Esquema por Base (0156) + invariante 48. -->
@@ -2364,6 +2365,23 @@ invariantes 9/10).
   estrutural documentada: o universo de meses (linhas) vem da consulta
   PRINCIPAL (fontes do widget) — mês com registro só em fonte de perna
   (`Metric.sources`) não vira barra; incluir a fonte no widget resolve.
+- **Base de comparação `goal` (Comparar com meta, 08/12/2026)**: o valor
+  comparado é a META (`goals`) da chave `comparison.goalMetric` — SEM segunda
+  consulta (`comparisonSpec` devolve null). `applyGoalComparison`
+  (`lib/widgets/goal-comparison.ts`) preenche `row.__cmp[metric_<k>]` no
+  MESMO ponto da goalLine (pós-merge de buckets, ANTES da rotulagem: bucket
+  ISO e ids crus): dim mensal ⇒ meta do mês; trimestre/ano ⇒ soma dos meses
+  do bucket; sem dim de tempo ⇒ soma dos meses do período (sem período = mês
+  corrente); dim de Responsável/Operação ⇒ escopo da linha (id canônico pós
+  merge — a meta mora no principal); senão `goalScope` (padrão: global com o
+  roll-up de `resolveGoal`). Qualquer outra dimensão ⇒ null ("—", nunca a
+  meta total repetida por barra); mês sem meta não conta e período todo sem
+  meta ⇒ null (ausência ≠ zero). Modo `pace` rateia o mês corrente por dia
+  útil. O Card de fórmula usa `resolveGoalComparisonTotal` (escopo fixo ×
+  meses do período). Os renderizadores não mudam (lêem `__cmp`). A grade de
+  cadastro do construtor (`GoalValuesSheet` → `goal-grid-actions.ts`) escreve
+  SÓ por `upsertGoalTarget`/`deleteGoalTarget` (célula vazia exclui; gate
+  admin + área `metas`). RPCs INTOCADOS.
 - **Base de comparação `previous_period_bd`**: período anterior com o `to`
   recortado no N-ésimo dia útil do último mês do range ("vs. mês anterior no
   mesmo dia útil" dos KPIs). `comparisonSpec` segue pura — o contexto

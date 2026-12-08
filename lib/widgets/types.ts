@@ -770,7 +770,12 @@ export type ComparisonBase =
   | "previous_period_bd"
   | "previous_year" // mesmo período do ano anterior
   | "window_avg" // média por bucket de uma janela anterior maior
-  | "window_median"; // mediana por bucket de uma janela anterior maior
+  | "window_median" // mediana por bucket de uma janela anterior maior
+  // Meta cadastrada (08/12/2026): o valor comparado É a meta (goals) da
+  // métrica escolhida — sem segunda consulta; resolvida no ENGINE por
+  // lib/widgets/goal-comparison.ts (mês a mês pela dimensão de data mensal,
+  // por responsável/operação pela dimensão correspondente). RPCs intocados.
+  | "goal";
 export type ComparisonWindow = "quarter" | "semester" | "ytd" | "last_12m";
 export const COMPARISON_BASE_LABELS: Record<ComparisonBase, string> = {
   previous_period: "Período anterior",
@@ -778,6 +783,7 @@ export const COMPARISON_BASE_LABELS: Record<ComparisonBase, string> = {
   previous_year: "Mesmo período do ano passado",
   window_avg: "Média de uma janela anterior",
   window_median: "Mediana de uma janela anterior",
+  goal: "Meta",
 };
 export const COMPARISON_WINDOW_LABELS: Record<ComparisonWindow, string> = {
   quarter: "Último trimestre",
@@ -804,6 +810,21 @@ export interface ComparisonSettings {
   // texto (o badge de variação fica); false força exibir mesmo com o padrão
   // do dashboard ligado. Tooltips de gráfico não são afetadas.
   hideLabel?: boolean;
+  // --- Base "goal" (Comparar com meta, 08/12/2026) ---
+  // Chave do registry de metas (goals.metric; Configurações → Metas). Sem
+  // chave a comparação com meta fica indisponível (badge "—").
+  goalMetric?: string;
+  // Índice (0-based) da métrica do widget comparada com a meta; default 0.
+  goalMetricIndex?: number;
+  // "full" (default) = meta cheia dos meses; "pace" = meta proporcional ao dia
+  // útil corrente no mês em curso (meses futuros não contam).
+  goalMode?: "full" | "pace";
+  // Escopo da meta nas linhas SEM dimensão de responsável/operação: "auto"
+  // (default) = meta total (global, com roll-up); "operation"/"responsible" =
+  // a meta da entidade fixa abaixo (widget já filtrado por ela).
+  goalScope?: "auto" | "operation" | "responsible";
+  goalOperationId?: string | null;
+  goalResponsibleId?: string | null;
 }
 export interface ComparisonWidgetSettings {
   comparison?: ComparisonSettings;

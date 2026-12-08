@@ -4603,6 +4603,16 @@ function WidgetBuilderInner({
               value={comparison}
               onChange={setComparison}
               visualType={visualType}
+              metricLabels={metrics.map(
+                (m, i) =>
+                  m.label?.trim() ||
+                  (m.field === "*"
+                    ? `Contagem (${i + 1})`
+                    : `${AGG_LABELS[m.agg] ?? m.agg} · ${
+                        available.find((f) => f.field === m.field)?.label ??
+                        m.field
+                      }`)
+              )}
               excludeWindowBases={
                 visualType === "kpi" &&
                 !widget?.settings?.mode &&

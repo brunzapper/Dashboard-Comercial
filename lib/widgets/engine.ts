@@ -1,3 +1,7 @@
+// Versão: 1.16 | Data: 08/12/2026
+// v1.16 (08/12/2026): "Comparar com meta" (comparison.base = "goal") — o
+//   `__cmp` de cada linha recebe a meta cadastrada (applyGoalComparison,
+//   lib/widgets/goal-comparison.ts), sem segunda consulta. RPCs intocados.
 // Versão: 1.15 | Data: 10/10/2026
 // v1.15 (10/10/2026): filtro "Tem tarefa" (`task:`) resolvido no engine — vira
 //   `id in (...)` antes do RPC (resolveTaskFilters).
@@ -242,6 +246,7 @@ import {
 } from "@/lib/date/business-days";
 import { loadNonWorkingDays } from "@/lib/config/non-working-days";
 import { loadGoalMetrics } from "@/lib/config/goal-metrics";
+import { applyGoalComparison, isGoalComparison } from "./goal-comparison";
 import {
   correspondenceMapForSources,
   unifiedMemberRef,
@@ -3271,6 +3276,44 @@ export async function runWidget(
       }
     } catch {
       goalLineMeta = undefined; // degrada sem a linha
+    }
+  }
+
+  // ---- Comparar com META (settings.comparison.base = "goal", 08/12/2026) ---
+  // Sem segunda consulta: `__cmp` recebe a meta da linha (mês do bucket ×
+  // responsável/operação da dim, ou o escopo fixo) — lib/widgets/goal-
+  // comparison.ts. Mesmo ponto da goalLine (antes da rotulagem: bucket ISO e
+  // ids crus). Falha degrada sem a variação, nunca derruba o widget.
+  if (isGoalComparison(cmpSettings) && !comparisonMeta) {
+    try {
+      let holidays: Set<string> | null = null;
+      if (cmpSettings.goalMode === "pace") {
+        try {
+          holidays = await loadNonWorkingDays(supabase);
+        } catch {
+          holidays = new Set();
+        }
+      }
+      const applied = await applyGoalComparison(
+        supabase,
+        rows,
+        dims,
+        config.metrics.length,
+        cmpSettings,
+        period,
+        { todayIso: todayBrasiliaIso(), holidays }
+      );
+      if (applied) {
+        comparisonMeta = {
+          base: "goal",
+          from: period?.from ?? "",
+          to: period?.to ?? "",
+          label: comparisonLabel(cmpSettings, null),
+          settings: cmpSettings,
+        };
+      }
+    } catch {
+      // degrada sem a comparação
     }
   }
 
