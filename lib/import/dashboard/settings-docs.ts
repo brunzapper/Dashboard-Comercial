@@ -225,6 +225,7 @@ export const APPEARANCE_DOC = {
   colorByCategory: `"colorByCategory": true,                 // série única: cada barra pega uma cor da paleta (categoryColors vence)`,
   palette: `"palette": "design",                     // paleta nomeada (pizza/funil e colorByCategory) — ver "Paletas" abaixo`,
   stacked: `"stacked": true,                         // 2+ métricas no widget "barra": empilha num único stack`,
+  splitSeries: `"splitSeries": true,                     // barra/linha com 2 dimensões: a 2ª vira séries (ex.: Mês no eixo, um vendedor por barra); com "stacked" empilha`,
   chartBackground: `"chartBackground": "#0b1220",            // fundo do gráfico`,
   gridLines: `"gridLines": "horizontal",               // linhas de grade do gráfico: none | horizontal | vertical | both`,
   fillMode: `"fillMode": "solid",                     // "solid" | "gradient"`,

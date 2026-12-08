@@ -1285,6 +1285,13 @@ export interface AppearanceSettings {
   // Barras empilhadas (20/07/2026): as séries de MÉTRICAS do widget 'barra'
   // empilham num único stack (fantasmas da comparação empilham à parte).
   stacked?: boolean;
+  // 2ª dimensão como SÉRIES (08/12/2026; barra/barra_horizontal/linha com
+  // EXATAMENTE 2 dimensões): a 1ª dimensão fica no eixo (ex.: Mês) e cada
+  // valor da 2ª vira uma série com cor e legenda próprias (ex.: um vendedor
+  // por barra dentro de cada mês) — lado a lado, ou empilhadas com `stacked`.
+  // Pivot client-side (`buildDimSeriesPivot`, lib/widgets/sub-series.ts);
+  // engine/RPCs intocados. Ausente = clássico (uma barra por linha).
+  splitSeries?: boolean;
   seriesAxis?: Record<string, AxisSide>; // metricKey -> eixo esq/dir (combo)
   // Legenda de dados (rótulos de valores) — barra/linha/pizza/funil. `position`
   // por tipo: barra "top"|"inside"; barra_horizontal "top"(=Fora, à direita da

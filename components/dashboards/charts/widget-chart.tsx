@@ -1,4 +1,7 @@
-// Versão: 3.10 | Data: 08/12/2026
+// Versão: 3.11 | Data: 08/12/2026
+// v3.11 (08/12/2026): `appearance.splitSeries` — a 2ª dimensão vira séries
+//   (buildDimSeriesPivot): Mês no eixo e um vendedor por barra, com a barra
+//   fantasma da meta de cada um colada à dele (lado a lado).
 // v3.10 (08/12/2026): série/coluna do valor comparado rotulada "(meta)" na
 //   comparação com meta (comparison.base = "goal").
 // Versão: 3.9 | Data: 10/10/2026
@@ -133,6 +136,7 @@ import {
 } from "@/lib/widgets/calc-metrics";
 import { paletteColor, resolveSeriesColor } from "@/lib/widgets/palettes";
 import {
+  buildDimSeriesPivot,
   buildSubSeriesPivot,
   subSeriesCatTotalKey,
 } from "@/lib/widgets/sub-series";
@@ -405,7 +409,23 @@ export const WidgetChart = memo(function WidgetChart({
   // a dimensão líder "Base" (dim_1) em uma série por sub-base e usa a dimensão
   // REAL (dim_2) como eixo de categorias — barras empilhadas ou lado a lado.
   // null = caminho clássico, byte-idêntico.
-  const pivot = useMemo(() => buildSubSeriesPivot(data), [data]);
+  // 2ª dimensão como séries (appearance.splitSeries, 08/12/2026): o MESMO
+  // pivot, com a 1ª dimensão no eixo e uma série por valor da 2ª (ex.: um
+  // vendedor por barra em cada mês). Só barra/linha com exatamente 2 dims.
+  const splitSeries =
+    Boolean(appearance?.splitSeries) &&
+    (visualType === "barra" ||
+      visualType === "barra_horizontal" ||
+      visualType === "linha");
+  const splitStacked = Boolean(appearance?.stacked);
+  const pivot = useMemo(
+    () =>
+      buildSubSeriesPivot(data) ??
+      (splitSeries
+        ? buildDimSeriesPivot(data, splitStacked ? "stacked" : "grouped")
+        : null),
+    [data, splitSeries, splitStacked]
+  );
   const dimKey = pivot?.catKey ?? dimensions[0]?.key;
   // Chave sintética de série do pivot → metric_<n> (formatação/moeda/percent
   // resolvem pela métrica subjacente); fora do pivot, identidade.
@@ -618,7 +638,9 @@ export const WidgetChart = memo(function WidgetChart({
     cmp && (cmp.settings.hideLabel ?? chrome.hideComparisonLabels)
   );
   // --- Linha de meta (WidgetData.goalLine): valores por linha em __goal ---
-  const goal = data.goalLine;
+  // Sob o pivot da 2ª dimensão lado a lado não há UMA linha de meta (cada
+  // série tem a sua — exibida pela comparação/barra fantasma).
+  const goal = pivot && !pivot.goalLine ? undefined : data.goalLine;
   // Série fantasma nos gráficos: config explícita; default acompanha "exibir
   // valor do período de comparação".
   const ghost = Boolean(
@@ -2006,9 +2028,12 @@ export const WidgetChart = memo(function WidgetChart({
         />
       )}
       {showLegend ? <Legend wrapperStyle={legendStyle} /> : null}
-      {ghost
-        ? plotSeries.map((s) => (
-            <Bar
+      {/* Barra fantasma (comparação/meta) e barra da série. Sob a 2ª dimensão
+          lado a lado, a meta de cada série fica COLADA à barra dela; nos
+          demais casos, todas as fantasmas vêm antes (ordem clássica). */}
+      {(() => {
+        const ghostBar = (s: (typeof plotSeries)[number]) => (
+          <Bar
               key={s.cmpKey}
               {...(horizontal ? {} : { yAxisId: axisOf(s.metricKey) })}
               {...(pivotStacked
@@ -2023,9 +2048,8 @@ export const WidgetChart = memo(function WidgetChart({
               radius={horizontal ? [0, barR, barR, 0] : [barR, barR, 0, 0]}
               isAnimationActive={false}
             />
-          ))
-        : null}
-      {plotSeries.map((s) => {
+        );
+        const seriesBar = (s: (typeof plotSeries)[number]) => {
         const base = seriesColor(s.dataKey, s.baseIndex);
         // Cor por categoria (colorByCategory, série única): cada barra pega a
         // cor do seu ÍNDICE na paleta do widget (mesmo mecanismo das fatias de
@@ -2132,7 +2156,14 @@ export const WidgetChart = memo(function WidgetChart({
             ) : null}
           </Bar>
         );
-      })}
+              };
+        if (ghost && pivot?.kind === "dim" && !pivotStacked)
+          return plotSeries.flatMap((s) => [ghostBar(s), seriesBar(s)]);
+        return [
+          ...(ghost ? plotSeries.map(ghostBar) : []),
+          ...plotSeries.map(seriesBar),
+        ];
+      })()}
       {goal ? (
         <Line
           key="__goal"

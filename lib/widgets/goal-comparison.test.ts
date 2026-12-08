@@ -23,6 +23,7 @@ import {
   paceFraction,
   periodGoalMonths,
   planGoalComparison,
+  recordBucketGoalMonths,
   resolveGoalComparisonTotal,
   sumMonthGoals,
 } from "./goal-comparison";
@@ -65,6 +66,17 @@ describe("goal comparison — puros", () => {
     ]);
     expect(bucketGoalMonths("year", "2026-01-01")).toHaveLength(12);
     expect(bucketGoalMonths("week", "2026-04-06")).toBeNull();
+  });
+
+  it("chaves do Agrupar período: nome do mês usa o(s) ano(s) do período", () => {
+    const p = { from: "2025-11-01", to: "2026-02-28" };
+    expect(recordBucketGoalMonths("month_name", "m1", p, "2026-12-08")).toEqual([{ y: 2026, m: 1 }]);
+    expect(recordBucketGoalMonths("month_name", "m6", p, "2026-12-08")).toBeNull();
+    expect(recordBucketGoalMonths("month_name", "m3", null, "2026-12-08")).toEqual([{ y: 2026, m: 3 }]);
+    expect(recordBucketGoalMonths("month_year", "2026-4", null, "x")).toEqual([{ y: 2026, m: 4 }]);
+    expect(recordBucketGoalMonths("quarter", "2026-Q2", null, "x")).toHaveLength(3);
+    expect(recordBucketGoalMonths("year", "y2026", null, "x")).toHaveLength(12);
+    expect(recordBucketGoalMonths("weekday", "w1", null, "x")).toBeNull();
   });
 
   it("plano: dimensão sem meta equivalente marca unsupported", () => {
@@ -191,6 +203,31 @@ describe("applyGoalComparison", () => {
       ctx
     );
     expect(rows[0]!.__cmp).toEqual({ metric_2: 70 });
+  });
+
+  it("Agrupar período: chaves do bucket por registro (linhas já rotuladas)", async () => {
+    goals.set("global|||2026-10", 1000);
+    goals.set("global|||2026-11", 1500);
+    const rows: WidgetRow[] = [
+      { dim_1: "Outubro", metric_1: 900 },
+      { dim_1: "Novembro", metric_1: 1600 },
+      { dim_1: "Janeiro", metric_1: 5 },
+    ];
+    const keys = new Map<WidgetRow, string>([
+      [rows[0]!, "m10"],
+      [rows[1]!, "m11"],
+      [rows[2]!, "m1"],
+    ]);
+    await applyGoalComparison(
+      db,
+      rows,
+      [{ field: "unified:data_da_assinatura", transform: "month_name", dateAgg: "sum" }],
+      1,
+      cmp,
+      { from: "2026-01-01", to: "2026-12-31" },
+      { ...ctx, recordBuckets: true, dimValueOf: (r) => keys.get(r) }
+    );
+    expect(rows.map((r) => r.__cmp?.metric_1)).toEqual([1000, 1500, null]);
   });
 
   it("sem chave de métrica não se aplica", async () => {

@@ -1,4 +1,9 @@
-// Versão: 1.2 | Data: 08/12/2026
+// Versão: 1.3 | Data: 08/12/2026
+// v1.3 (08/12/2026): vale também no caminho "Agrupar período" (`dateAgg`,
+//   runWidgetByPeriod) — que retornava ANTES do bloco da meta, deixando o
+//   gráfico sem meta nenhuma. As linhas dali carregam RÓTULOS ("Janeiro"), então
+//   a meta lê as CHAVES do bucket por registro (`recordBucketGoalMonths` +
+//   `GoalComparisonCtx.dimValueOf`).
 // v1.2 (08/12/2026): INTEGRADA ao catálogo de indicadores — a meta de vários
 //   meses segue a regra de totalização do indicador da chave (soma/último/
 //   média/nenhum, `rollupMonths` — a mesma da Tabela Livre e da Tree) e
@@ -229,6 +234,58 @@ export interface GoalComparisonCtx {
    * "media", "nenhum" (premissa: só mês único). Pace só vale em "soma".
    */
   rollup?: IndicatorRollup | null;
+  /**
+   * v1.3: valor CRU da dimensão `dimIdx` de uma linha (padrão:
+   * `row.dim_<idx+1>`). O caminho "Agrupar período" passa as CHAVES do bucket
+   * por registro — as linhas dele já saem rotuladas.
+   */
+  dimValueOf?: (row: WidgetRow, dimIdx: number) => unknown;
+  /**
+   * v1.3: as chaves de tempo vêm de `bucketRecordDate` (`m1`, `2026-1`,
+   * `2026-Q1`, `y2026`) em vez do bucket ISO do RPC.
+   */
+  recordBuckets?: boolean;
+  /** v1.3: período ativo — resolve o ANO de "Nome do mês" por registro. */
+  period?: Pick<DashboardPeriod, "from" | "to"> | null;
+}
+
+/**
+ * Meses cobertos por uma chave de `bucketRecordDate` (caminho "Agrupar
+ * período"). "Nome do mês" (`m<mês>`) funde o mesmo mês de todos os anos do
+ * período — a meta é a desses meses; sem período, o do ano corrente.
+ */
+export function recordBucketGoalMonths(
+  transform: Transform,
+  key: unknown,
+  period: Pick<DashboardPeriod, "from" | "to"> | null | undefined,
+  todayIso: string
+): YearMonth[] | null {
+  const k = String(key ?? "");
+  if (transform === "month_name") {
+    const mm = k.match(/^m(\d{1,2})$/);
+    if (!mm) return null;
+    const m = Number(mm[1]);
+    if (!period?.from) return [{ y: Number(todayIso.slice(0, 4)), m }];
+    const months = periodGoalMonths(period, todayIso).filter((x) => x.m === m);
+    return months.length > 0 ? months : null;
+  }
+  if (transform === "month_year") {
+    const mm = k.match(/^(\d{4})-(\d{1,2})$/);
+    return mm ? [{ y: Number(mm[1]), m: Number(mm[2]) }] : null;
+  }
+  if (transform === "quarter") {
+    const mm = k.match(/^(\d{4})-Q([1-4])$/);
+    if (!mm) return null;
+    const start = (Number(mm[2]) - 1) * 3 + 1;
+    return [0, 1, 2].map((d) => ({ y: Number(mm[1]), m: start + d }));
+  }
+  if (transform === "year") {
+    const mm = k.match(/^y(\d{4})$/);
+    return mm
+      ? Array.from({ length: 12 }, (_, d) => ({ y: Number(mm[1]), m: d + 1 }))
+      : null;
+  }
+  return null;
 }
 
 /** Fração "pace" com o N do alinhamento: min(1, N / dias úteis do mês). */
@@ -337,23 +394,32 @@ export async function applyGoalComparison(
   const resolve = goalResolver(supabase, metric);
   const periodMonths = periodGoalMonths(period, ctx.todayIso);
   const fixed = fixedGoalScope(cmp);
+  const valueOf =
+    ctx.dimValueOf ?? ((row: WidgetRow, i: number) => row[`dim_${i + 1}`]);
   await Promise.all(
     rows.map(async (r) => {
       let value: number | null = null;
       if (!plan.unsupported) {
         const months =
           plan.timeIdx >= 0
-            ? bucketGoalMonths(
-                dims[plan.timeIdx]!.transform ?? "none",
-                r[`dim_${plan.timeIdx + 1}`]
-              )
+            ? ctx.recordBuckets
+              ? recordBucketGoalMonths(
+                  dims[plan.timeIdx]!.transform ?? "none",
+                  valueOf(r, plan.timeIdx),
+                  period,
+                  ctx.todayIso
+                )
+              : bucketGoalMonths(
+                  dims[plan.timeIdx]!.transform ?? "none",
+                  valueOf(r, plan.timeIdx)
+                )
             : periodMonths;
         let scope: ScopeRef | null = fixed;
         if (plan.respIdx >= 0) {
-          const id = r[`dim_${plan.respIdx + 1}`];
+          const id = valueOf(r, plan.respIdx);
           scope = id ? { scope: "responsible", responsibleId: String(id) } : null;
         } else if (plan.opIdx >= 0) {
-          const id = r[`dim_${plan.opIdx + 1}`];
+          const id = valueOf(r, plan.opIdx);
           scope = id ? { scope: "operation", operationId: String(id) } : null;
         }
         if (months && scope) {
