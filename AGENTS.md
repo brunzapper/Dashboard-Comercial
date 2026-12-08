@@ -278,6 +278,19 @@ This version has breaking changes — APIs, conventions, and file structure may 
   responsible-options.ts` — chamado no apply, no `syncFieldCatalog` e nas
   actions de Responsáveis; padrão do refresh do `pipeline`: SÓ options, não
   editar à mão). Ver `docs/arquitetura.md` §4.9.
+- **Comparar com META é UMA fonte de metas, integrada (08/12/2026):** a base
+  `comparison.base = "goal"` preenche `__cmp` (e a linha tracejada `__goal`
+  em Barra/Linha) a partir de `goals` no ENGINE
+  (`lib/widgets/goal-comparison.ts`) — RPCs intocados, sem segunda consulta.
+  Vários meses seguem o `rollup` do INDICADOR da chave (`rollupMonths`, o
+  mesmo da Tabela Livre/Tree) e `menor_melhor` inverte as cores. Meta nova
+  criada no construtor é INDICADOR (`createGoalMetricQuick`), e a grade mês a
+  mês é ÚNICA (`GoalValuesSheet` → `goal-grid-actions.ts` →
+  `upsertGoalTarget`/`deleteGoalTarget`), aberta pelo gráfico, Configurações
+  → Metas, Tabela Livre e Tree. Toda escrita de meta no painel emite
+  `emitDataChanged({kind:"goal"})`. A "Linha de meta" (`goalLine`) é LEGADO:
+  o construtor a converte; não crie UI nova para ela. Ver
+  `docs/arquitetura.md` §4.1.
 - **Linhas core de `field_definitions` são OVERRIDES, nunca campos custom
   (0086, 22/07/2026):** as colunas do núcleo de `records` existem no catálogo
   como linhas `source_system='core'` (`field_key` = nome da coluna) só para a

@@ -250,7 +250,9 @@ import { loadGoalMetrics } from "@/lib/config/goal-metrics";
 import {
   applyGoalComparison,
   drawsGoalLine,
+  goalComparisonDisplay,
   isGoalComparison,
+  loadGoalIndicatorRule,
 } from "./goal-comparison";
 import {
   correspondenceMapForSources,
@@ -3300,6 +3302,10 @@ export async function runWidget(
           holidays = new Set();
         }
       }
+      const rule = await loadGoalIndicatorRule(
+        supabase,
+        cmpSettings.goalMetric?.trim() ?? ""
+      );
       const applied = await applyGoalComparison(
         supabase,
         rows,
@@ -3311,6 +3317,7 @@ export async function runWidget(
           todayIso: todayBrasiliaIso(),
           holidays,
           alignN: bdAlignCtx?.n ?? null,
+          rollup: rule.rollup,
         }
       );
       // Barra/Linha: a meta também vira a linha tracejada (`__goal`) — sem
@@ -3333,7 +3340,7 @@ export async function runWidget(
           from: period?.from ?? "",
           to: period?.to ?? "",
           label: comparisonLabel(cmpSettings, null),
-          settings: cmpSettings,
+          settings: goalComparisonDisplay(cmpSettings, rule.direction),
         };
       }
     } catch {

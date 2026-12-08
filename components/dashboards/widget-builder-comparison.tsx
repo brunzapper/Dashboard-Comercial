@@ -19,6 +19,7 @@
 // vive no mesmo objeto p/ a edição ficar num lugar só. Arquivo próprio para
 // não inflar o widget-builder.
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { CalendarRange, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,14 @@ import { Input } from "@/components/ui/input";
 import { useGoalMetrics } from "@/components/goal-metrics-context";
 import { notifyActionError } from "@/lib/feedback/notify";
 import type { GoalMetricDef } from "@/lib/metas/metrics";
+import {
+  INDICATOR_DIRECTION_LABELS,
+  INDICATOR_ROLLUP_LABELS,
+  INDICATOR_UNIT_LABELS,
+  type IndicatorDirection,
+  type IndicatorRollup,
+  type IndicatorUnit,
+} from "@/lib/indicators/model";
 import {
   createGoalMetricQuick,
   loadGoalScopeOptions,
@@ -367,7 +376,11 @@ function GoalComparisonFields({
   const known = metrics.find((m) => m.key === metricKey);
   const [creating, setCreating] = useState(false);
   const [newLabel, setNewLabel] = useState("");
-  const [newMoney, setNewMoney] = useState(false);
+  const [newUnit, setNewUnit] = useState<IndicatorUnit>("quantidade");
+  const [newRollup, setNewRollup] = useState<IndicatorRollup>("soma");
+  const [newDirection, setNewDirection] =
+    useState<IndicatorDirection>("maior_melhor");
+  const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [gridOpen, setGridOpen] = useState(false);
   const [scopeOpts, setScopeOpts] = useState<Awaited<
@@ -394,19 +407,26 @@ function GoalComparisonFields({
     if (!label) return;
     setBusy(true);
     try {
-      const res = await createGoalMetricQuick(label, newMoney);
+      const res = await createGoalMetricQuick({
+        label,
+        unit: newUnit,
+        rollup: newRollup,
+        direction: newDirection,
+      });
       if (!res.ok || !res.key) {
-        notifyActionError("Não foi possível criar a métrica", res.message);
+        notifyActionError("Não foi possível criar a meta", res.message);
         return;
       }
       setCreated((c) => [
         ...c,
-        { key: res.key!, label: res.label ?? label, money: newMoney },
+        { key: res.key!, label: res.label ?? label, money: res.money },
       ]);
       patch({ goalMetric: res.key });
       setCreating(false);
       setNewLabel("");
-      setNewMoney(false);
+      // O indicador novo passa a valer para TODO o app (Tabela Livre, Tree,
+      // Configurações → Metas): recarrega o registry do layout.
+      router.refresh();
     } catch {
       notifyActionError("Não foi possível criar a métrica", "Falha de conexão.");
     } finally {
@@ -454,7 +474,7 @@ function GoalComparisonFields({
             {metricKey && !known ? (
               <SelectItem value={metricKey}>{metricKey}</SelectItem>
             ) : null}
-            <SelectItem value={NEW_METRIC}>+ Nova métrica de meta…</SelectItem>
+            <SelectItem value={NEW_METRIC}>+ Nova meta…</SelectItem>
           </SelectContent>
         </Select>
         {creating ? (
@@ -471,13 +491,76 @@ function GoalComparisonFields({
                 }
               }}
             />
-            <label className="flex items-center gap-2 text-xs">
-              <Checkbox
-                checked={newMoney}
-                onCheckedChange={(v) => setNewMoney(v === true)}
-              />
-              Valores em R$
-            </label>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="flex flex-col gap-1">
+                <Label className="text-xs">Unidade</Label>
+                <Select
+                  value={newUnit}
+                  onValueChange={(v) => setNewUnit(v as IndicatorUnit)}
+                >
+                  <SelectTrigger className="h-8">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(INDICATOR_UNIT_LABELS) as IndicatorUnit[]).map(
+                      (u) => (
+                        <SelectItem key={u} value={u}>
+                          {INDICATOR_UNIT_LABELS[u]}
+                        </SelectItem>
+                      )
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label className="text-xs">Vários meses</Label>
+                <Select
+                  value={newRollup}
+                  onValueChange={(v) => setNewRollup(v as IndicatorRollup)}
+                >
+                  <SelectTrigger className="h-8">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(
+                      Object.keys(INDICATOR_ROLLUP_LABELS) as IndicatorRollup[]
+                    ).map((r) => (
+                      <SelectItem key={r} value={r}>
+                        {INDICATOR_ROLLUP_LABELS[r]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label className="text-xs">Sentido</Label>
+                <Select
+                  value={newDirection}
+                  onValueChange={(v) =>
+                    setNewDirection(v as IndicatorDirection)
+                  }
+                >
+                  <SelectTrigger className="h-8">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(
+                      Object.keys(
+                        INDICATOR_DIRECTION_LABELS
+                      ) as IndicatorDirection[]
+                    ).map((d) => (
+                      <SelectItem key={d} value={d}>
+                        {INDICATOR_DIRECTION_LABELS[d]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <p className="text-muted-foreground text-xs">
+              Vira um indicador: aparece também em Configurações → Metas, nas
+              colunas de meta da Tabela Livre e nos nós da Tree.
+            </p>
             <div className="flex justify-end gap-2">
               <Button
                 type="button"

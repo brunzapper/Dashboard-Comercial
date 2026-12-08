@@ -16,7 +16,9 @@ import {
   applyGoalComparison,
   alignedPaceFraction,
   bucketGoalMonths,
+  combineMonthGoals,
   drawsGoalLine,
+  goalComparisonDisplay,
   monthsBetween,
   paceFraction,
   periodGoalMonths,
@@ -108,6 +110,34 @@ describe("linha de meta e pace alinhado", () => {
     const h = new Set<string>();
     expect(alignedPaceFraction({ y: 2026, m: 1 }, 5, h)).toBeCloseTo(5 / 22);
     expect(alignedPaceFraction({ y: 2026, m: 1 }, 40, h)).toBe(1);
+  });
+});
+
+describe("integração com o indicador da chave", () => {
+  const q = [
+    { y: 2026, m: 10 },
+    { y: 2026, m: 11 },
+    { y: 2026, m: 12 },
+  ];
+  it("saldo (último) usa o último mês com meta; média faz a média", () => {
+    expect(combineMonthGoals(q, [500, 540, null], cmp, { ...ctx, rollup: "ultimo" })).toBe(540);
+    expect(combineMonthGoals(q, [10, 20, null], cmp, { ...ctx, rollup: "media" })).toBe(15);
+    expect(combineMonthGoals(q, [10, 20, 30], cmp, { ...ctx, rollup: "soma" })).toBe(60);
+  });
+  it("premissa não totaliza vários meses, mas vale num mês só", () => {
+    expect(combineMonthGoals(q, [1, 2, 3], cmp, { ...ctx, rollup: "nenhum" })).toBeNull();
+    expect(combineMonthGoals([q[0]!], [7], cmp, { ...ctx, rollup: "nenhum" })).toBe(7);
+  });
+  it("pace só rateia a soma (saldo não acumula por dia útil)", () => {
+    const pace = { ...cmp, goalMode: "pace" as const };
+    const c = { ...ctx, holidays: new Set<string>() };
+    expect(combineMonthGoals([q[2]!], [100], pace, { ...c, rollup: "ultimo" })).toBe(100);
+    expect(combineMonthGoals([q[2]!], [100], pace, { ...c, rollup: "soma" })!).toBeLessThan(100);
+  });
+  it("menor é melhor inverte as cores, salvo escolha explícita", () => {
+    expect(goalComparisonDisplay(cmp, "menor_melhor").invertColors).toBe(true);
+    expect(goalComparisonDisplay({ ...cmp, invertColors: false }, "menor_melhor").invertColors).toBe(false);
+    expect(goalComparisonDisplay(cmp, "maior_melhor").invertColors).toBeUndefined();
   });
 });
 

@@ -468,7 +468,9 @@ export function DashboardClient({
   const [engineLoading, setEngineLoading] = useState(engineIds.length > 0);
   const [engineTick, setEngineTick] = useState(0);
   useDataChanged((d) => {
-    if (d.kind === "record") setEngineTick((t) => t + 1);
+    // "goal" (08/12/2026): meta gravada pela grade mês a mês — a comparação
+    // com meta dos gráficos lê `goals` ao vivo.
+    if (d.kind === "record" || d.kind === "goal") setEngineTick((t) => t + 1);
   });
   // Origem do refetch: escopo mudou (usuário) × só o tick do bus (fundo).
   const engineOriginOf = useRefetchOrigin(engineScopeKey);

@@ -1,4 +1,8 @@
-// Versão: 1.1 | Data: 08/12/2026
+// Versão: 1.2 | Data: 08/12/2026
+// v1.2 (08/12/2026): INTEGRADA ao catálogo de indicadores — a meta de vários
+//   meses segue a regra de totalização do indicador da chave (soma/último/
+//   média/nenhum, `rollupMonths` — a mesma da Tabela Livre e da Tree) e
+//   "menor é melhor" inverte as cores por padrão (`goalComparisonDisplay`).
 // v1.1 (08/12/2026): a comparação com meta DESENHA a meta em Barra/Linha
 //   (`drawsGoalLine` — série `__goal`, a mesma da antiga goalLine, que foi
 //   absorvida por esta base no construtor); "pace" com o alinhamento por dia
@@ -32,6 +36,11 @@ import {
   businessDaysInMonth,
 } from "@/lib/date/business-days";
 import { resolveGoal, type GoalScope } from "@/lib/metas/resolve";
+import {
+  rollupMonths,
+  type IndicatorDirection,
+  type IndicatorRollup,
+} from "@/lib/indicators/model";
 
 import type { DashboardPeriod } from "./period";
 import type {
@@ -214,6 +223,12 @@ export interface GoalComparisonCtx {
    * goalLine "pace".
    */
   alignN?: number | null;
+  /**
+   * v1.2: regra de totalização do INDICADOR da chave (0149 — a MESMA da
+   * Tabela Livre/Tree): "soma" (padrão, fluxo), "ultimo" (saldo — MRR final),
+   * "media", "nenhum" (premissa: só mês único). Pace só vale em "soma".
+   */
+  rollup?: IndicatorRollup | null;
 }
 
 /** Fração "pace" com o N do alinhamento: min(1, N / dias úteis do mês). */
@@ -257,15 +272,44 @@ async function goalForMonths(
 ): Promise<number | null> {
   if (months.length === 0) return null;
   const values = await Promise.all(months.map((ym) => resolve(scope, ym)));
-  const fractions =
-    cmp.goalMode === "pace" && ctx.holidays
-      ? months.map((ym) =>
-          ctx.alignN != null
-            ? alignedPaceFraction(ym, ctx.alignN, ctx.holidays!)
-            : paceFraction(ym, ctx.todayIso, ctx.holidays!)
-        )
-      : undefined;
-  return sumMonthGoals(values, fractions);
+  return combineMonthGoals(months, values, cmp, ctx);
+}
+
+/**
+ * v1.2: total das metas dos meses pela regra do indicador. Mês único vale a
+ * própria meta em qualquer regra; "soma" aplica o pace (fluxo rateável); as
+ * demais NÃO ratearam (saldo/média não acumulam por dia útil).
+ */
+export function combineMonthGoals(
+  months: YearMonth[],
+  values: (number | null)[],
+  cmp: ComparisonSettings,
+  ctx: GoalComparisonCtx
+): number | null {
+  const rollup = ctx.rollup ?? "soma";
+  const pace = cmp.goalMode === "pace" && ctx.holidays && rollup === "soma";
+  const fractions = pace
+    ? months.map((ym) =>
+        ctx.alignN != null
+          ? alignedPaceFraction(ym, ctx.alignN, ctx.holidays!)
+          : paceFraction(ym, ctx.todayIso, ctx.holidays!)
+      )
+    : undefined;
+  if (rollup === "soma") return sumMonthGoals(values, fractions);
+  if (months.length === 1) {
+    const v = values[0];
+    return v != null && Number.isFinite(v) ? v : null;
+  }
+  return rollupMonths(values, rollup);
+}
+
+/** v1.2: "menor é melhor" (CAC) inverte as cores, salvo escolha explícita. */
+export function goalComparisonDisplay(
+  cmp: ComparisonSettings,
+  direction: IndicatorDirection | null | undefined
+): ComparisonSettings {
+  if (cmp.invertColors != null || direction !== "menor_melhor") return cmp;
+  return { ...cmp, invertColors: true };
 }
 
 /**
@@ -352,4 +396,34 @@ export async function resolveGoalComparisonTotal(
     cmp,
     ctx
   );
+}
+
+/**
+ * v1.2: regra do INDICADOR da chave (rollup/direção) — `indicators` pela RLS
+ * do cliente. Chave sem indicador (métrica só do registry) ⇒ padrões (soma,
+ * maior é melhor). Falha degrada para os padrões, nunca derruba o widget.
+ */
+export async function loadGoalIndicatorRule(
+  supabase: SupabaseClient,
+  key: string
+): Promise<{ rollup: IndicatorRollup | null; direction: IndicatorDirection | null }> {
+  try {
+    const { data, error } = await supabase
+      .from("indicators")
+      .select("rollup, direction")
+      .eq("key", key)
+      .limit(1)
+      .maybeSingle();
+    if (error || !data) return { rollup: null, direction: null };
+    const rollup = ["soma", "ultimo", "media", "nenhum"].includes(String(data.rollup))
+      ? (data.rollup as IndicatorRollup)
+      : null;
+    const direction =
+      data.direction === "menor_melhor" || data.direction === "maior_melhor"
+        ? (data.direction as IndicatorDirection)
+        : null;
+    return { rollup, direction };
+  } catch {
+    return { rollup: null, direction: null };
+  }
 }

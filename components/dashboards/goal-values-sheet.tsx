@@ -25,7 +25,9 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { coerceNumber } from "@/lib/import/csv";
+import { INDICATOR_ROLLUP_LABELS, rollupMonths } from "@/lib/indicators/model";
 import { notifyActionError } from "@/lib/feedback/notify";
+import { emitDataChanged } from "@/lib/tasks/events";
 import {
   loadGoalGrid,
   saveGoalGrid,
@@ -223,26 +225,24 @@ export function GoalValuesSheet({
       return next;
     });
 
+  // Unidade/regra do INDICADOR da chave (a mesma da Tabela Livre e da Tree).
+  const isMoney = data?.unit ? data.unit === "moeda" : money;
+  const rollup = data?.rollup ?? "soma";
   const fmtTotal = (n: number | null) =>
     n == null
       ? "—"
       : n.toLocaleString("pt-BR", {
           maximumFractionDigits: 2,
-          ...(money ? { style: "currency", currency: "BRL" } : {}),
+          ...(isMoney ? { style: "currency", currency: "BRL" } : {}),
         });
 
-  const rowTotal = (id: string | null): number | null => {
-    let sum = 0;
-    let any = false;
-    for (let m = 1; m <= 12; m++) {
-      const n = numberAt(cellKey(tab, id, m));
-      if (n != null) {
-        sum += n;
-        any = true;
-      }
-    }
-    return any ? sum : null;
-  };
+  // "Ano" pela regra do indicador (soma, último mês, média; premissa não
+  // totaliza) — `rollupMonths`, a mesma da Tabela Livre/Tree.
+  const rowTotal = (id: string | null): number | null =>
+    rollupMonths(
+      Array.from({ length: 12 }, (_, i) => numberAt(cellKey(tab, id, i + 1))),
+      rollup
+    );
   const monthSum = (m: number): number | null => {
     let sum = 0;
     let any = false;
@@ -277,6 +277,8 @@ export function GoalValuesSheet({
         toast.success(`${res.saved} meta(s) salva(s).`);
       }
       reload(year);
+      // Gráficos, Tabelas Livres e Trees abertas re-buscam as metas.
+      if (res.saved > 0) emitDataChanged({ kind: "goal" });
       router.refresh();
     } catch {
       notifyActionError("Não foi possível salvar as metas", "Falha de conexão.");
@@ -393,7 +395,12 @@ export function GoalValuesSheet({
                     {m}
                   </th>
                 ))}
-                <th className="px-2 py-1.5 text-right font-medium">Ano</th>
+                <th
+                  className="px-2 py-1.5 text-right font-medium"
+                  title={INDICATOR_ROLLUP_LABELS[rollup]}
+                >
+                  Ano
+                </th>
                 {canEdit ? <th className="w-16" /> : null}
               </tr>
             </thead>

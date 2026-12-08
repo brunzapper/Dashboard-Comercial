@@ -1,4 +1,8 @@
-<!-- Versão: 1.56 | Data: 08/12/2026 -->
+<!-- Versão: 1.57 | Data: 08/12/2026 -->
+<!-- v1.57 (08/12/2026): metas INTEGRADAS — "+ Nova meta" no gráfico cria um
+     INDICADOR; a meta de vários meses segue a regra do indicador (soma/
+     último/média); "menor é melhor" inverte as cores; a grade "Metas mês a
+     mês" abre também em Configurações → Metas, na Tabela Livre e na Tree. -->
 <!-- v1.56 (08/12/2026): "Comparação" e "Dia útil e meta" viraram UMA seção,
      "Comparação e meta", com interruptor no cabeçalho; a meta é desenhada
      como linha em Barra/Linha; a "Linha de meta" antiga abre convertida. -->
@@ -2447,9 +2451,14 @@ Card. Configura `settings.comparison`:
   ligado por padrão) + **"Rótulo da linha"** (`goalLineLabel`, padrão "Meta")
   e **"Cor"** (`goalLineColor`) — linha tracejada com a meta de cada barra.
   Desligado, a meta aparece só na variação/dica.
-- **"Meta"** (`goalMetric`): a métrica de meta (chave do registry de
-  Configurações → Metas). "+ Nova métrica de meta…" cria uma na hora (com a
-  opção "Valores em R$"; só administrador).
+- **"Meta"** (`goalMetric`): a meta (chave do catálogo de Configurações →
+  Metas — indicadores e métricas de meta). **"+ Nova meta…"** cria na hora um
+  **INDICADOR** (só administrador) com **Unidade**, **"Vários meses"** (Soma
+  dos meses / Último mês (saldo) / Média dos meses / Não totaliza) e
+  **Sentido** (Maior/Menor é melhor) — ele passa a aparecer também em
+  Configurações → Metas → Indicadores, nas linhas de meta da Tabela Livre e
+  nos nós de indicador da Tree (sem fórmula de realizado; complete-a lá se
+  quiser o realizado nessas telas).
 - **"Cadastrar valores mês a mês"**: abre uma grade de 12 meses com três abas
   — **Total**, **Por operação** e **Por responsável** — e o total do ano por
   linha. Cole um bloco do Excel/Sheets direto nas células (espalha por meses
@@ -2464,6 +2473,17 @@ Card. Configura `settings.comparison`:
 - **"Meta usada sem dimensão de responsável/operação"** (`goalScope`): "Total
   da empresa" (`auto`, padrão), "De uma operação" ou "De um responsável"
   (para widget já filtrado por ela).
+
+**Uma meta, vários lugares.** As metas são as MESMAS linhas em todo o app:
+a grade **"Metas mês a mês"** abre pelo gráfico (aqui), por Configurações →
+Metas (ícone de calendário em cada indicador), pela linha ligada a indicador
+da Tabela Livre e pelo nó de indicador da Tree — e o que se grava num lugar
+aparece nos outros. Salvar na grade, numa célula de meta da Tabela Livre ou no
+nó da Tree recarrega na hora os gráficos, Tabelas Livres e Trees abertos. A
+comparação segue a regra do indicador da chave: meta de vários meses = soma,
+último mês ou média conforme "Vários meses" (a coluna "Ano" da grade também),
+e indicador "Menor é melhor" (ex.: CAC) inverte as cores da variação por
+padrão (a opção "Inverter cores" marcada/desmarcada vence).
 
 Como cada barra/linha escolhe a meta: dimensão de **mês** (Mês/ano, Nome do
 mês) → meta daquele mês; **Trimestre/Ano** → soma dos meses do bucket; sem
