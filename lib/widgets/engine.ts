@@ -1,4 +1,7 @@
-// Versão: 1.16 | Data: 08/12/2026
+// Versão: 1.17 | Data: 08/12/2026
+// v1.17 (08/12/2026): a meta (comparison.base = "goal") vale também no
+//   "Agrupar período" (`dateAgg`) — `runWidgetByPeriod` retornava antes do
+//   bloco e o gráfico ficava sem meta. Bloco extraído p/ `attachGoalComparison`.
 // v1.16 (08/12/2026): "Comparar com meta" (comparison.base = "goal") — o
 //   `__cmp` de cada linha recebe a meta cadastrada (applyGoalComparison,
 //   lib/widgets/goal-comparison.ts), sem segunda consulta, e em Barra/Linha
@@ -1132,6 +1135,94 @@ function mode(nums: number[]): number {
   return best;
 }
 
+/**
+ * Comparar com META (settings.comparison.base = "goal", 08/12/2026): preenche
+ * `__cmp` (e a linha tracejada `__goal` em Barra/Linha) a partir de `goals` —
+ * sem segunda consulta (lib/widgets/goal-comparison.ts). Compartilhado pelo
+ * caminho RPC e pelo "Agrupar período" (`runWidgetByPeriod`, cujas linhas já
+ * saem rotuladas — por isso `dimValueOf`/`recordBuckets`). Falha degrada sem a
+ * variação, nunca derruba o widget.
+ */
+async function attachGoalComparison(
+  supabase: SupabaseClient,
+  config: WidgetConfig,
+  rows: WidgetRow[],
+  dims: Dimension[],
+  period: DashboardPeriod | null | undefined,
+  opts: {
+    holidays: Set<string> | null;
+    alignN: number | null;
+    /** A goalLine antiga ainda ligada vence (já desenhou a linha). */
+    hasGoalLine: boolean;
+    dimValueOf?: (row: WidgetRow, dimIdx: number) => unknown;
+    recordBuckets?: boolean;
+  }
+): Promise<{
+  comparison?: WidgetData["comparison"];
+  goalLine?: WidgetData["goalLine"];
+}> {
+  const cmpSettings = config.settings?.comparison;
+  if (!isGoalComparison(cmpSettings)) return {};
+  try {
+    let holidays = opts.holidays;
+    if (cmpSettings.goalMode === "pace" && !holidays) {
+      try {
+        holidays = await loadNonWorkingDays(supabase);
+      } catch {
+        holidays = new Set();
+      }
+    }
+    const rule = await loadGoalIndicatorRule(
+      supabase,
+      cmpSettings.goalMetric?.trim() ?? ""
+    );
+    const applied = await applyGoalComparison(
+      supabase,
+      rows,
+      dims,
+      config.metrics.length,
+      cmpSettings,
+      period,
+      {
+        todayIso: todayBrasiliaIso(),
+        holidays,
+        alignN: opts.alignN,
+        rollup: rule.rollup,
+        dimValueOf: opts.dimValueOf,
+        recordBuckets: opts.recordBuckets,
+      }
+    );
+    if (!applied) return {};
+    const out: {
+      comparison?: WidgetData["comparison"];
+      goalLine?: WidgetData["goalLine"];
+    } = {};
+    // Barra/Linha: a meta também vira a linha tracejada (`__goal`) — sem isto
+    // a comparação só aparecia na dica do gráfico.
+    if (!opts.hasGoalLine && drawsGoalLine(config.visual_type, cmpSettings)) {
+      for (const r of rows) r.__goal = r.__cmp?.[applied] ?? null;
+      const metricKey = cmpSettings.goalMetric!.trim();
+      const registry = await loadGoalMetrics(supabase).catch(() => []);
+      out.goalLine = {
+        label: cmpSettings.goalLineLabel?.trim() || "Meta",
+        mode: cmpSettings.goalMode === "pace" ? "pace" : "monthly",
+        ...(cmpSettings.goalLineColor ? { color: cmpSettings.goalLineColor } : {}),
+        money: registry.find((m) => m.key === metricKey)?.money === true,
+      };
+    }
+    out.comparison = {
+      base: "goal",
+      from: period?.from ?? "",
+      to: period?.to ?? "",
+      label: comparisonLabel(cmpSettings, null),
+      settings: goalComparisonDisplay(cmpSettings, rule.direction),
+    };
+    return out;
+  } catch {
+    return {}; // degrada sem a comparação
+  }
+}
+
 // "Agrupar período": quando uma dimensão de data tem `dateAgg` definido, o widget
 // agregado é computado POR REGISTRO no app (o RPC não faz mediana/moda e o
 // "individual" é 1 ponto por registro). Espelha a agregação do record-list para os
@@ -1667,7 +1758,29 @@ async function runWidgetByPeriod(
     };
   });
 
-  return { rows, dimensions, metrics };
+  // Comparar com META: este caminho retornava antes do bloco do runWidget e o
+  // gráfico ficava sem meta. As linhas já saem rotuladas ("Janeiro"), então a
+  // meta lê as CHAVES do bucket de cada grupo.
+  let goalMeta: Awaited<ReturnType<typeof attachGoalComparison>> = {};
+  if (isGoalComparison(config.settings?.comparison) && fn !== "individual") {
+    const keyByRow = new Map<WidgetRow, string[]>();
+    rows.forEach((r, i) => keyByRow.set(r, groupList[i]!.dv.map((x) => x.key)));
+    goalMeta = await attachGoalComparison(supabase, config, rows, dims, period, {
+      holidays: null,
+      alignN: null,
+      hasGoalLine: false,
+      dimValueOf: (r, di) => keyByRow.get(r)?.[di],
+      recordBuckets: true,
+    });
+  }
+
+  return {
+    rows,
+    dimensions,
+    metrics,
+    ...(goalMeta.comparison ? { comparison: goalMeta.comparison } : {}),
+    ...(goalMeta.goalLine ? { goalLine: goalMeta.goalLine } : {}),
+  };
 }
 
 export async function runWidget(
@@ -3292,60 +3405,13 @@ export async function runWidget(
   // comparison.ts. Mesmo ponto da goalLine (antes da rotulagem: bucket ISO e
   // ids crus). Falha degrada sem a variação, nunca derruba o widget.
   if (isGoalComparison(cmpSettings) && !comparisonMeta) {
-    try {
-      let holidays: Set<string> | null =
-        bdAlignCtx?.n != null ? bdAlignCtx.holidays : null;
-      if (cmpSettings.goalMode === "pace" && !holidays) {
-        try {
-          holidays = await loadNonWorkingDays(supabase);
-        } catch {
-          holidays = new Set();
-        }
-      }
-      const rule = await loadGoalIndicatorRule(
-        supabase,
-        cmpSettings.goalMetric?.trim() ?? ""
-      );
-      const applied = await applyGoalComparison(
-        supabase,
-        rows,
-        dims,
-        config.metrics.length,
-        cmpSettings,
-        period,
-        {
-          todayIso: todayBrasiliaIso(),
-          holidays,
-          alignN: bdAlignCtx?.n ?? null,
-          rollup: rule.rollup,
-        }
-      );
-      // Barra/Linha: a meta também vira a linha tracejada (`__goal`) — sem
-      // isto a comparação só aparecia na dica do gráfico. A goalLine antiga,
-      // se ainda ligada no widget, vence (já preencheu goalLineMeta).
-      if (applied && !goalLineMeta && drawsGoalLine(config.visual_type, cmpSettings)) {
-        for (const r of rows) r.__goal = r.__cmp?.[applied] ?? null;
-        const metricKey = cmpSettings.goalMetric!.trim();
-        const registry = await loadGoalMetrics(supabase).catch(() => []);
-        goalLineMeta = {
-          label: cmpSettings.goalLineLabel?.trim() || "Meta",
-          mode: cmpSettings.goalMode === "pace" ? "pace" : "monthly",
-          ...(cmpSettings.goalLineColor ? { color: cmpSettings.goalLineColor } : {}),
-          money: registry.find((m) => m.key === metricKey)?.money === true,
-        };
-      }
-      if (applied) {
-        comparisonMeta = {
-          base: "goal",
-          from: period?.from ?? "",
-          to: period?.to ?? "",
-          label: comparisonLabel(cmpSettings, null),
-          settings: goalComparisonDisplay(cmpSettings, rule.direction),
-        };
-      }
-    } catch {
-      // degrada sem a comparação
-    }
+    const goal = await attachGoalComparison(supabase, config, rows, dims, period, {
+      holidays: bdAlignCtx?.n != null ? bdAlignCtx.holidays : null,
+      alignN: bdAlignCtx?.n ?? null,
+      hasGoalLine: !!goalLineMeta,
+    });
+    if (goal.goalLine) goalLineMeta = goal.goalLine;
+    if (goal.comparison) comparisonMeta = goal.comparison;
   }
 
   // Transforms de data "por nome" (mês/semana): o RPC devolve um bucket ISO. Antes

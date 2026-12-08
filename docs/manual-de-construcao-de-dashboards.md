@@ -1,4 +1,5 @@
-<!-- Versão: 1.57 | Data: 08/12/2026 -->
+<!-- Versão: 1.58 | Data: 08/12/2026 -->
+<!-- v1.58 (08/12/2026): comparar com meta vale também com "Agrupar período". -->
 <!-- v1.57 (08/12/2026): metas INTEGRADAS — "+ Nova meta" no gráfico cria um
      INDICADOR; a meta de vários meses segue a regra do indicador (soma/
      último/média); "menor é melhor" inverte as cores; a grade "Metas mês a
@@ -2473,6 +2474,10 @@ Card. Configura `settings.comparison`:
 - **"Meta usada sem dimensão de responsável/operação"** (`goalScope`): "Total
   da empresa" (`auto`, padrão), "De uma operação" ou "De um responsável"
   (para widget já filtrado por ela).
+- Vale também com **"Agrupar período"** ligado na dimensão de data (Soma,
+  Média…): em **"Nome do mês"** a barra de "Janeiro" compara com a meta de
+  janeiro dos anos do período. Com "Individual" (1 ponto por registro) não
+  há meta.
 
 **Uma meta, vários lugares.** As metas são as MESMAS linhas em todo o app:
 a grade **"Metas mês a mês"** abre pelo gráfico (aqui), por Configurações →

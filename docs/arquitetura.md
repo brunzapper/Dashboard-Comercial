@@ -2378,7 +2378,10 @@ invariantes 9/10).
   roll-up de `resolveGoal`). Qualquer outra dimensão ⇒ null ("—", nunca a
   meta total repetida por barra); mês sem meta não conta e período todo sem
   meta ⇒ null (ausência ≠ zero). Modo `pace` rateia o mês corrente por dia
-  útil. O Card de fórmula usa `resolveGoalComparisonTotal` (escopo fixo ×
+  útil. No "Agrupar período" (`dateAgg` → `runWidgetByPeriod`, linhas já
+  rotuladas) o MESMO helper `attachGoalComparison` lê as CHAVES do bucket
+  por registro (`recordBucketGoalMonths`; "Nome do mês" = esse mês nos anos
+  do período); "Individual" fica sem meta. O Card de fórmula usa `resolveGoalComparisonTotal` (escopo fixo ×
   meses do período). Os renderizadores não mudam (lêem `__cmp`). A grade de
   cadastro do construtor (`GoalValuesSheet` → `goal-grid-actions.ts`) escreve
   SÓ por `upsertGoalTarget`/`deleteGoalTarget` (célula vazia exclui; gate
