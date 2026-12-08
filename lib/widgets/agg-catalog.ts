@@ -1,4 +1,6 @@
-// Versão: 1.3 | Data: 17/09/2026
+// Versão: 1.4 | Data: 08/12/2026
+// v1.4 (08/12/2026): anota a BASE de cada operando custom (annotateOperandBases)
+//   — rótulo repetido entre Bases resolve pela Base, nunca "Coluna ambígua".
 // v1.3 (17/09/2026): operandos da BASE MANUAL (`manual:<chave>`, 0142) — o
 //   registry `manualSeries` entra como campo OBRIGATÓRIO do input, pelo MESMO
 //   motivo do goalMetrics na v1.2: sítio esquecido tem de ser erro de
@@ -38,6 +40,7 @@ import {
   type OperandRef,
 } from "@/lib/records/date-operands";
 import { NUMERIC_DATA_TYPES, type DataType } from "@/lib/records/types";
+import { annotateOperandBases } from "@/lib/records/operand-bases";
 import { isCoreDef } from "@/lib/records/core-defs";
 import type { GoalMetricDef } from "@/lib/metas/metrics";
 import type { SourceDef } from "@/lib/sources";
@@ -120,7 +123,16 @@ export function buildAggOperandCatalog(input: AggCatalogInput): OperandRef[] {
       input.unifiedCond ?? []
     ),
   ];
-  return catalog.map((o) =>
+  // Base de cada campo custom (08/12/2026): rótulo repetido entre Bases
+  // resolve pela Base, nunca "Coluna ambígua" (lib/records/operand-bases.ts).
+  const appliesTo = new Map<string, string[] | null | undefined>();
+  for (const f of [...input.numeric, ...input.countable]) {
+    if (f.field.startsWith("custom:")) appliesTo.set(f.field.slice(7), f.appliesTo);
+  }
+  for (const f of [...input.customCond, ...input.customDate]) {
+    if (!appliesTo.has(f.field_key)) appliesTo.set(f.field_key, f.applies_to);
+  }
+  return annotateOperandBases(catalog, appliesTo, input.sources).map((o) =>
     o.ref === TODAY_REF ? { ...o, disabledReason: TODAY_IN_AGG_REASON } : o
   );
 }
@@ -179,10 +191,18 @@ export function availableAggCatalogInput(
       : [],
     customCond: defs
       .filter((d) => COND_DATA_TYPES.includes(d.data_type))
-      .map((d) => ({ field_key: d.field_key, label: d.label })),
+      .map((d) => ({
+        field_key: d.field_key,
+        label: d.label,
+        applies_to: d.applies_to,
+      })),
     customDate: defs
       .filter((d) => d.data_type === "data")
-      .map((d) => ({ field_key: d.field_key, label: d.label })),
+      .map((d) => ({
+        field_key: d.field_key,
+        label: d.label,
+        applies_to: d.applies_to,
+      })),
     unifiedCond: available
       .filter((f) => f.unified && !f.isNumeric)
       .map((f) => ({ field: f.field, label: f.label })),
@@ -260,10 +280,18 @@ export function defsAggCatalogInput(
       .map((d) => ({ field_key: d.field_key, label: d.label })),
     customCond: allowed
       .filter((d) => COND_DATA_TYPES.includes(d.data_type))
-      .map((d) => ({ field_key: d.field_key, label: d.label })),
+      .map((d) => ({
+        field_key: d.field_key,
+        label: d.label,
+        applies_to: d.applies_to,
+      })),
     customDate: allowed
       .filter((d) => d.data_type === "data")
-      .map((d) => ({ field_key: d.field_key, label: d.label })),
+      .map((d) => ({
+        field_key: d.field_key,
+        label: d.label,
+        applies_to: d.applies_to,
+      })),
     sources,
     goalMetrics,
     manualSeries,

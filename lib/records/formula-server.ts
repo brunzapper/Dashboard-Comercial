@@ -205,6 +205,9 @@ export interface FormulaResolveInput {
   // (estilo Sheets em `formulaText` — tokenizado aqui com o catálogo).
   formulaMode: string;
   formulaText: string;
+  // Bases marcadas no "Aplica-se a" do campo (record_types/keys de raiz) —
+  // desempatam rótulo repetido entre Bases na fórmula (TokenizeOptions).
+  appliesTo?: string[];
 }
 
 // Resolve a fórmula de um campo calculado (texto → tokens quando o editor for o
@@ -244,7 +247,11 @@ export async function resolveAndValidateFormula(
     : serverOperandCatalog(rows, forbidden, sources);
   let formula = f.formula;
   if (f.formulaMode === "text") {
-    const tok = tokenizeFormulaText(f.formulaText, catalog);
+    const wanted = new Set(f.appliesTo ?? []);
+    const preferBases = sources
+      .filter((s) => !s.parentKey && (wanted.has(s.key) || wanted.has(s.recordType)))
+      .map((s) => s.key);
+    const tok = tokenizeFormulaText(f.formulaText, catalog, { preferBases });
     if (!tok.ok) return { ok: false, message: tok.error };
     formula = tok.formula;
   }

@@ -1,4 +1,6 @@
-// Versão: 2.0 | Data: 30/07/2026
+// Versão: 2.1 | Data: 08/12/2026
+// v2.1 (08/12/2026): campo de UMA Base entra/serializa como `[Base · Rótulo]`
+//   (operandInsertText) e a prop `preferBases` desempata rótulo repetido.
 // v2.0 (30/07/2026): EDITOR UNIFICADO DE VERDADE — a dicotomia Visual (chips +
 //   botões) × Texto foi eliminada. Uma única superfície de TEXTO (estilo
 //   Google Sheets pt-BR, FormulaTextView) com:
@@ -45,6 +47,7 @@ import { cn } from "@/lib/utils";
 import type { Formula, FormulaFuncName } from "@/lib/records/formulas";
 import {
   formulaToSource,
+  operandInsertText,
   tokenizeFormulaText,
 } from "@/lib/records/formula-text";
 import { activeCall } from "@/lib/records/formula-assist";
@@ -83,6 +86,9 @@ export interface FormulaEditorProps {
   // Prévia ao vivo (FormulaPreviewPanel): o adapter calcula pelo MESMO caminho
   // da materialização/engine; o editor chama com a fórmula válida (debounce).
   preview?: FormulaPreviewAdapter;
+  // Bases do CONTEXTO (widget/campo em edição): desempatam rótulo puro
+  // repetido entre Bases — mesmo desempate do servidor (TokenizeOptions).
+  preferBases?: readonly string[] | null;
   // Slots opcionais: receitas acima (Fase 2) e conteúdo extra abaixo.
   header?: React.ReactNode;
   footer?: React.ReactNode;
@@ -103,6 +109,7 @@ export function FormulaEditor({
   formInputs,
   excludeKeys,
   preview,
+  preferBases,
   header,
   footer,
   className,
@@ -128,22 +135,12 @@ export function FormulaEditor({
     });
   }, [catalog, excludeKeys]);
 
-  // Serialização ref→texto: rótulo DUPLICADO no catálogo sai como ref crua —
-  // `[Valor]` ambíguo não re-tokenizaria (o tokenizador exige a ref exata).
-  const labelCount = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const r of displayCatalog) {
-      const k = r.label.trim().toLocaleLowerCase("pt-BR");
-      m.set(k, (m.get(k) ?? 0) + 1);
-    }
-    return m;
-  }, [displayCatalog]);
+  // Serialização ref→texto (operandInsertText, dono único): campo de UMA Base
+  // sai qualificado `[Leads · Rótulo]` — o que a lista mostra e resolve em
+  // qualquer catálogo; rótulo repetido sem Base sai como ref crua.
   const labelFor = (ref: string) => {
     const r = displayCatalog.find((o) => o.ref === ref);
-    if (!r) return ref;
-    const dup =
-      (labelCount.get(r.label.trim().toLocaleLowerCase("pt-BR")) ?? 0) > 1;
-    return dup ? ref : r.label;
+    return r ? operandInsertText(r, displayCatalog) : ref;
   };
 
   // Estado canônico ÚNICO: o texto (fórmula com `source` abre byte-idêntica;
@@ -156,8 +153,11 @@ export function FormulaEditor({
 
   // Tokenização do texto — compartilhada por validação/emissão/prévia.
   const textTok = useMemo(
-    () => (text.trim() ? tokenizeFormulaText(text, validationCatalog) : null),
-    [text, validationCatalog]
+    () =>
+      text.trim()
+        ? tokenizeFormulaText(text, validationCatalog, { preferBases })
+        : null,
+    [text, validationCatalog, preferBases]
   );
 
   const validation: LiveValidation | null = useMemo(() => {

@@ -2733,8 +2733,11 @@ Um único editor de texto estilo planilha, com assistência durante a digitaçã
 
 - **Colunas por autocomplete**: digite `[` e busque pelo nome (a busca ignora
   acentos e maiúsculas); o botão **"Adicionar coluna…"** insere a coluna na
-  posição do cursor. Rótulo duplicado é inserido como referência crua
-  (ex.: `[custom:forecast]`) para não ficar ambíguo.
+  posição do cursor. Campo que pertence a UMA Base entra qualificado pela
+  Base, exatamente como a lista mostra (ex.: `[Leads · Aceito por vendas?]`)
+  — assim dois campos de mesmo nome em Bases diferentes nunca se confundem.
+  Rótulo duplicado sem Base é inserido como referência crua
+  (ex.: `[custom:forecast]`).
 - **Funções assistidas**: digite as primeiras letras e a lista de funções
   aparece (nomes e apelidos — `sum`, `count`…); Enter/Tab insere
   `NOME()` com o cursor dentro. A paleta **ƒ** lista todas com a assinatura.
@@ -2749,9 +2752,14 @@ Um único editor de texto estilo planilha, com assistência durante a digitaçã
 
 - **Operandos entre colchetes**, pelo rótulo exibido: `[Valor]`,
   `[Σ Valor]`, `[Contagem de Data Reunião]`, `[↪ Leads: Data de criação]`.
-  Rótulo ambíguo gera erro pedindo a referência exata — a referência interna
-  crua também é aceita entre colchetes (ex.: `[custom:forecast]`,
-  `[agg:sum:value]`, `[agg:count:*@leads]`).
+  A forma **qualificada pela Base** `[Base · Rótulo]` (ou `[Rótulo · Base]`)
+  escolhe entre campos de mesmo nome em Bases diferentes
+  (`[Leads · Aceito por vendas?]` × `[Deals · Aceito por vendas?]`). Um
+  rótulo puro repetido entre Bases nunca dá erro: vale o campo da Base do
+  widget/campo em edição e, sem contexto, o primeiro do catálogo — prefira a
+  forma qualificada. Só segue pedindo escolha o rótulo repetido DENTRO da
+  mesma Base. A referência interna crua também é aceita entre colchetes
+  (ex.: `[custom:forecast]`, `[agg:sum:value]`, `[agg:count:*@leads]`).
 - **Números**: `1.5` ou `1,5` (vírgula decimal aceita).
 - **Texto**: `"assim"` ou `'assim'` (aspas duplas escapam duplicando: `""`).
 - **Booleanos**: `VERDADEIRO`/`FALSO` (ou `TRUE`/`FALSE`).

@@ -47,7 +47,10 @@ import { cn } from "@/lib/utils";
 import type { OperandRef } from "@/lib/records/date-operands";
 import type { Formula } from "@/lib/records/formulas";
 import { validateFormula } from "@/lib/records/formulas";
-import { tokenizeFormulaText } from "@/lib/records/formula-text";
+import {
+  operandInsertText,
+  tokenizeFormulaText,
+} from "@/lib/records/formula-text";
 import { validateCondAggRefs } from "@/lib/widgets/calc-metrics";
 import { formatMoney } from "@/lib/widgets/currency";
 import {
@@ -206,7 +209,7 @@ export function NoteWidget({
 
   const insertRef = (r: OperandRef) => {
     if (!frag) return;
-    const inserted = `[${r.label}]`;
+    const inserted = `[${operandInsertText(r, editorRefs)}]`;
     const next = draft.slice(0, frag.start) + inserted + draft.slice(cursor);
     setDraft(next);
     setSuggestIndex(0);
