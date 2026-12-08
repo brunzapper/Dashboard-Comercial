@@ -1,4 +1,9 @@
 "use client";
+// Versão: 1.2 | Data: 08/12/2026
+// v1.2 (08/12/2026): base "Meta" (Comparar com meta) — escolhe a métrica de
+//   meta (cria na hora), a métrica do widget comparada, meta cheia × ritmo do
+//   dia útil, o escopo fixo e abre a grade de cadastro mês a mês (Total / por
+//   operação / por responsável — GoalValuesSheet).
 // Versão: 1.1 | Data: 26/07/2026
 // v1.1 (26/07/2026): select tri-state do texto "vs. período…" no Card
 //   (comparison.hideLabel — herda o padrão do dashboard / oculta / mostra).
@@ -8,7 +13,20 @@
 // (dispara a segunda consulta no engine); a exibição (formato/cores/setinha)
 // vive no mesmo objeto p/ a edição ficar num lugar só. Arquivo próprio para
 // não inflar o widget-builder.
+import { useEffect, useState } from "react";
+import { CalendarRange, Plus } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { useGoalMetrics } from "@/components/goal-metrics-context";
+import { notifyActionError } from "@/lib/feedback/notify";
+import type { GoalMetricDef } from "@/lib/metas/metrics";
+import {
+  createGoalMetricQuick,
+  loadGoalScopeOptions,
+} from "@/app/(app)/dashboards/goal-grid-actions";
+import { GoalValuesSheet } from "./goal-values-sheet";
 import { Label } from "@/components/ui/label";
 import { HelpHint } from "@/components/ui/help-hint";
 import {
@@ -36,10 +54,13 @@ export function ComparisonSection({
   onChange,
   visualType,
   excludeWindowBases,
+  metricLabels,
 }: {
   value: ComparisonSettings;
   onChange: (v: ComparisonSettings) => void;
   visualType: VisualType;
+  /** Rótulos das métricas do widget (escolha da comparada com a meta). */
+  metricLabels?: string[];
   /** Card de fórmula: escalar único não comporta média/mediana por bucket. */
   excludeWindowBases?: boolean;
 }) {
@@ -56,6 +77,7 @@ export function ComparisonSection({
       ? "previous_period"
       : savedBase;
   const isWindow = base === "window_avg" || base === "window_median";
+  const isGoal = base === "goal";
   const isTable = visualType === "tabela";
   const isChart =
     visualType === "barra" ||
@@ -82,10 +104,12 @@ export function ComparisonSection({
       </label>
       {value.enabled ? (
         <>
-          <p className="text-muted-foreground text-xs">
-            A variação usa o período ativo do dashboard. Em &quot;todo o
-            período&quot; não há base de comparação e ela fica indisponível.
-          </p>
+          {isGoal ? null : (
+            <p className="text-muted-foreground text-xs">
+              A variação usa o período ativo do dashboard. Em &quot;todo o
+              período&quot; não há base de comparação e ela fica indisponível.
+            </p>
+          )}
           <div className="flex flex-col gap-1.5">
             <Label>Comparar com</Label>
             <Select
@@ -104,6 +128,13 @@ export function ComparisonSection({
               </SelectContent>
             </Select>
           </div>
+          {isGoal ? (
+            <GoalComparisonFields
+              value={value}
+              patch={patch}
+              metricLabels={metricLabels ?? []}
+            />
+          ) : null}
           {isWindow ? (
             <div className="flex flex-col gap-1.5">
               <Label>Janela</Label>
@@ -177,7 +208,9 @@ export function ComparisonSection({
               checked={value.showBaseValue ?? false}
               onCheckedChange={(v) => patch({ showBaseValue: v === true })}
             />
-            Exibir o valor do período de comparação
+            {isGoal
+              ? "Exibir o valor da meta"
+              : "Exibir o valor do período de comparação"}
           </label>
           <label className="flex items-center gap-2 text-sm">
             <Checkbox
@@ -197,7 +230,9 @@ export function ComparisonSection({
           ) : null}
           {visualType === "kpi" ? (
             <div className="flex flex-col gap-1.5">
-              <Label>Texto &quot;vs. período anterior…&quot;</Label>
+              <Label>
+                Texto &quot;{isGoal ? "vs. meta" : "vs. período anterior…"}&quot;
+              </Label>
               <Select
                 value={
                   value.hideLabel == null
@@ -259,7 +294,9 @@ export function ComparisonSection({
                 checked={value.ghostSeries ?? value.showBaseValue ?? false}
                 onCheckedChange={(v) => patch({ ghostSeries: v === true })}
               />
-              Série do período de comparação no gráfico (fantasma)
+              {isGoal
+                ? "Série da meta no gráfico (fantasma)"
+                : "Série do período de comparação no gráfico (fantasma)"}
             </label>
           ) : null}
           {isBarLine && visualType !== "linha" ? (
@@ -274,5 +311,298 @@ export function ComparisonSection({
         </>
       ) : null}
     </BuilderSection>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Campos da base "Meta" (08/12/2026).
+// ---------------------------------------------------------------------------
+const NEW_METRIC = "__new__";
+
+function GoalComparisonFields({
+  value,
+  patch,
+  metricLabels,
+}: {
+  value: ComparisonSettings;
+  patch: (p: Partial<ComparisonSettings>) => void;
+  metricLabels: string[];
+}) {
+  const registry = useGoalMetrics();
+  // Métricas criadas aqui nesta sessão (o registry do layout só atualiza no
+  // próximo carregamento).
+  const [created, setCreated] = useState<GoalMetricDef[]>([]);
+  const metrics = [
+    ...registry,
+    ...created.filter((c) => !registry.some((r) => r.key === c.key)),
+  ];
+  const metricKey = value.goalMetric ?? "";
+  const known = metrics.find((m) => m.key === metricKey);
+  const [creating, setCreating] = useState(false);
+  const [newLabel, setNewLabel] = useState("");
+  const [newMoney, setNewMoney] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [gridOpen, setGridOpen] = useState(false);
+  const [scopeOpts, setScopeOpts] = useState<Awaited<
+    ReturnType<typeof loadGoalScopeOptions>
+  > | null>(null);
+  const scope = value.goalScope ?? "auto";
+  const needsOpts = scope !== "auto";
+
+  useEffect(() => {
+    if (!needsOpts || scopeOpts) return;
+    let alive = true;
+    loadGoalScopeOptions()
+      .then((o) => {
+        if (alive) setScopeOpts(o);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [needsOpts, scopeOpts]);
+
+  const createMetric = async () => {
+    const label = newLabel.trim();
+    if (!label) return;
+    setBusy(true);
+    try {
+      const res = await createGoalMetricQuick(label, newMoney);
+      if (!res.ok || !res.key) {
+        notifyActionError("Não foi possível criar a métrica", res.message);
+        return;
+      }
+      setCreated((c) => [
+        ...c,
+        { key: res.key!, label: res.label ?? label, money: newMoney },
+      ]);
+      patch({ goalMetric: res.key });
+      setCreating(false);
+      setNewLabel("");
+      setNewMoney(false);
+    } catch {
+      notifyActionError("Não foi possível criar a métrica", "Falha de conexão.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const entityList =
+    scope === "operation"
+      ? (scopeOpts?.operations ?? [])
+      : scope === "responsible"
+        ? (scopeOpts?.responsibles ?? [])
+        : [];
+  const entityValue =
+    scope === "operation"
+      ? (value.goalOperationId ?? "")
+      : scope === "responsible"
+        ? (value.goalResponsibleId ?? "")
+        : "";
+
+  return (
+    <div className="flex flex-col gap-3 rounded-md border p-3">
+      <div className="flex flex-col gap-1.5">
+        <Label>Meta</Label>
+        <Select
+          value={creating ? NEW_METRIC : metricKey || undefined}
+          onValueChange={(v) => {
+            if (v === NEW_METRIC) {
+              setCreating(true);
+              return;
+            }
+            setCreating(false);
+            patch({ goalMetric: v });
+          }}
+        >
+          <SelectTrigger>
+            <SelectValue placeholder="Escolha a métrica da meta" />
+          </SelectTrigger>
+          <SelectContent>
+            {metrics.map((m) => (
+              <SelectItem key={m.key} value={m.key}>
+                {m.label}
+              </SelectItem>
+            ))}
+            {metricKey && !known ? (
+              <SelectItem value={metricKey}>{metricKey}</SelectItem>
+            ) : null}
+            <SelectItem value={NEW_METRIC}>+ Nova métrica de meta…</SelectItem>
+          </SelectContent>
+        </Select>
+        {creating ? (
+          <div className="flex flex-col gap-2 rounded-md bg-muted/40 p-2">
+            <Input
+              autoFocus
+              value={newLabel}
+              placeholder="Ex.: Vendas novas"
+              onChange={(e) => setNewLabel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void createMetric();
+                }
+              }}
+            />
+            <label className="flex items-center gap-2 text-xs">
+              <Checkbox
+                checked={newMoney}
+                onCheckedChange={(v) => setNewMoney(v === true)}
+              />
+              Valores em R$
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setCreating(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy || !newLabel.trim()}
+                onClick={createMetric}
+              >
+                <Plus className="size-3.5" />
+                Criar
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      <Button
+        type="button"
+        variant="outline"
+        disabled={!metricKey}
+        onClick={() => setGridOpen(true)}
+      >
+        <CalendarRange className="size-4" />
+        Cadastrar valores mês a mês
+      </Button>
+      <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
+        <span>Total, por operação e por responsável — numa grade de 12 meses.</span>
+        <HelpHint ariaLabel="Como a comparação com meta funciona">
+          <p>
+            Com dimensão de mês, cada barra/linha compara com a meta daquele
+            mês; com dimensão de Responsável ou Operação, com a meta de cada
+            um. Sem essas dimensões, compara com a soma das metas dos meses do
+            período. O Total vazio usa a soma das operações (ou dos
+            responsáveis). Outras dimensões (Fonte, Fase…) não têm meta e
+            mostram &quot;—&quot;.
+          </p>
+        </HelpHint>
+      </p>
+
+      {metricLabels.length > 1 ? (
+        <div className="flex flex-col gap-1.5">
+          <Label>Métrica comparada</Label>
+          <Select
+            value={String(
+              Math.min(value.goalMetricIndex ?? 0, metricLabels.length - 1)
+            )}
+            onValueChange={(v) => patch({ goalMetricIndex: Number(v) })}
+          >
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {metricLabels.map((l, i) => (
+                <SelectItem key={i} value={String(i)}>
+                  {l || `Métrica ${i + 1}`}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-1.5">
+        <Label>Meta do mês corrente</Label>
+        <Select
+          value={value.goalMode ?? "full"}
+          onValueChange={(v) =>
+            patch({ goalMode: v as ComparisonSettings["goalMode"] })
+          }
+        >
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="full">Meta cheia</SelectItem>
+            <SelectItem value="pace">
+              Proporcional aos dias úteis já passados
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <Label>Meta usada sem dimensão de responsável/operação</Label>
+        <Select
+          value={scope}
+          onValueChange={(v) =>
+            patch({
+              goalScope: v as ComparisonSettings["goalScope"],
+              goalOperationId: null,
+              goalResponsibleId: null,
+            })
+          }
+        >
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="auto">Total da empresa</SelectItem>
+            <SelectItem value="operation">De uma operação</SelectItem>
+            <SelectItem value="responsible">De um responsável</SelectItem>
+          </SelectContent>
+        </Select>
+        {needsOpts ? (
+          <Select
+            value={entityValue || undefined}
+            onValueChange={(v) =>
+              patch(
+                scope === "operation"
+                  ? { goalOperationId: v }
+                  : { goalResponsibleId: v }
+              )
+            }
+          >
+            <SelectTrigger>
+              <SelectValue
+                placeholder={
+                  scopeOpts
+                    ? scope === "operation"
+                      ? "Escolha a operação"
+                      : "Escolha o responsável"
+                    : "Carregando…"
+                }
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {entityList.map((e) => (
+                <SelectItem key={e.id} value={e.id}>
+                  {e.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : null}
+      </div>
+
+      {gridOpen && metricKey ? (
+        <GoalValuesSheet
+          key={metricKey}
+          onOpenChange={setGridOpen}
+          metricKey={metricKey}
+          metricLabel={known?.label ?? metricKey}
+          money={known?.money}
+        />
+      ) : null}
+    </div>
   );
 }

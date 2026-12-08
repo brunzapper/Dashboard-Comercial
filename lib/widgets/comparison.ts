@@ -1,4 +1,7 @@
-// Versão: 1.3 | Data: 10/08/2026
+// Versão: 1.4 | Data: 08/12/2026
+// v1.4 (08/12/2026): base "goal" (Comparar com meta) — `comparisonSpec`
+//   devolve null (não há range de comparação; o engine preenche `__cmp` com a
+//   meta por lib/widgets/goal-comparison.ts) e o rótulo é "vs. meta".
 // Comparação com período anterior (Frente "variação"): matemática PURA de
 // ranges e alinhamento de linhas — sem I/O. O engine (runWidget) usa
 // `comparisonSpec` para montar a segunda consulta (mesmos filtros, datas
@@ -211,6 +214,9 @@ export function comparisonSpec(
   }
   const full = { ...period, to } as DashboardPeriod & { from: string; to: string };
   const base = cmp.base ?? "previous_period";
+  // Meta (08/12/2026): não há segunda consulta — o valor comparado sai de
+  // goals (lib/widgets/goal-comparison.ts). Sem range a deslocar.
+  if (base === "goal") return null;
   if (base === "previous_period") {
     return { base, ...previousPeriodRange(full) };
   }
@@ -276,6 +282,7 @@ export function comparisonLabel(
   spec?: ComparisonSpec | null
 ): string {
   const base = cmp.base ?? "previous_period";
+  if (base === "goal") return "vs. meta";
   if (base === "previous_period") return "vs. período anterior";
   if (base === "previous_period_bd")
     return "vs. período anterior (mesmo dia útil)";

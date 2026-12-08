@@ -1,0 +1,161 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { GoalScope } from "@/lib/metas/resolve";
+
+const goals = new Map<string, number>();
+vi.mock("@/lib/metas/resolve", () => ({
+  resolveGoal: vi.fn(async (_db: unknown, s: GoalScope) => {
+    const k = `${s.scope}|${s.operationId ?? ""}|${s.responsibleId ?? ""}|${s.year}-${s.month}`;
+    const target = goals.get(k);
+    return { target: target ?? null, source: target == null ? "none" : "explicit" };
+  }),
+}));
+
+import { comparisonLabel, comparisonSpec } from "./comparison";
+import {
+  applyGoalComparison,
+  bucketGoalMonths,
+  monthsBetween,
+  paceFraction,
+  periodGoalMonths,
+  planGoalComparison,
+  resolveGoalComparisonTotal,
+  sumMonthGoals,
+} from "./goal-comparison";
+import type { ComparisonSettings, Dimension, WidgetRow } from "./types";
+
+const db = {} as never;
+const cmp: ComparisonSettings = { enabled: true, base: "goal", goalMetric: "mrr" };
+const ctx = { todayIso: "2026-12-08" };
+
+beforeEach(() => goals.clear());
+
+describe("goal comparison — puros", () => {
+  it("comparisonSpec não abre segunda consulta e o rótulo é 'vs. meta'", () => {
+    expect(
+      comparisonSpec({ field: "closed_at", from: "2026-12-01", to: "2026-12-31" }, cmp)
+    ).toBeNull();
+    expect(comparisonLabel(cmp)).toBe("vs. meta");
+  });
+
+  it("monthsBetween atravessa o ano", () => {
+    expect(monthsBetween("2026-11-15", "2027-02-01")).toEqual([
+      { y: 2026, m: 11 },
+      { y: 2026, m: 12 },
+      { y: 2027, m: 1 },
+      { y: 2027, m: 2 },
+    ]);
+  });
+
+  it("período ausente = mês corrente; to aberto = até hoje", () => {
+    expect(periodGoalMonths(null, "2026-12-08")).toEqual([{ y: 2026, m: 12 }]);
+    expect(periodGoalMonths({ from: "2026-10-01", to: null }, "2026-12-08")).toHaveLength(3);
+  });
+
+  it("buckets: mês, trimestre, ano; semana sem meta", () => {
+    expect(bucketGoalMonths("month_year", "2026-03-01")).toEqual([{ y: 2026, m: 3 }]);
+    expect(bucketGoalMonths("quarter", "2026-04-01")).toEqual([
+      { y: 2026, m: 4 },
+      { y: 2026, m: 5 },
+      { y: 2026, m: 6 },
+    ]);
+    expect(bucketGoalMonths("year", "2026-01-01")).toHaveLength(12);
+    expect(bucketGoalMonths("week", "2026-04-06")).toBeNull();
+  });
+
+  it("plano: dimensão sem meta equivalente marca unsupported", () => {
+    const d = (field: string, transform?: Dimension["transform"]): Dimension => ({
+      field,
+      ...(transform ? { transform } : {}),
+    });
+    expect(planGoalComparison([d("closed_at", "month_year"), d("responsible_id")])).toEqual({
+      timeIdx: 0,
+      respIdx: 1,
+      opIdx: -1,
+      unsupported: false,
+    });
+    expect(planGoalComparison([d("custom:fonte")]).unsupported).toBe(true);
+    expect(planGoalComparison([d("closed_at", "day")]).unsupported).toBe(true);
+  });
+
+  it("soma ignora meses sem meta e devolve null se nenhum tem", () => {
+    expect(sumMonthGoals([null, null])).toBeNull();
+    expect(sumMonthGoals([100, null, 50])).toBe(150);
+    expect(sumMonthGoals([100, 100], [1, 0.5])).toBe(150);
+  });
+
+  it("pace: passado cheio, futuro zero, corrente proporcional", () => {
+    const h = new Set<string>();
+    expect(paceFraction({ y: 2026, m: 11 }, "2026-12-08", h)).toBe(1);
+    expect(paceFraction({ y: 2027, m: 1 }, "2026-12-08", h)).toBe(0);
+    const f = paceFraction({ y: 2026, m: 12 }, "2026-12-08", h);
+    expect(f).toBeGreaterThan(0);
+    expect(f).toBeLessThan(1);
+  });
+});
+
+describe("applyGoalComparison", () => {
+  it("mês × responsável: cada linha recebe a meta da sua célula", async () => {
+    goals.set("responsible||r1|2026-1", 100);
+    goals.set("responsible||r1|2026-2", 120);
+    const rows: WidgetRow[] = [
+      { dim_1: "2026-01-01", dim_2: "r1", metric_1: 90 },
+      { dim_1: "2026-02-01", dim_2: "r1", metric_1: 130 },
+      { dim_1: "2026-02-01", dim_2: "r2", metric_1: 10 },
+    ];
+    const ok = await applyGoalComparison(
+      db,
+      rows,
+      [{ field: "closed_at", transform: "month_year" }, { field: "responsible_id" }],
+      1,
+      cmp,
+      { from: "2026-01-01", to: "2026-02-28" },
+      ctx
+    );
+    expect(ok).toBe(true);
+    expect(rows.map((r) => r.__cmp?.metric_1)).toEqual([100, 120, null]);
+  });
+
+  it("sem dimensão: soma das metas globais do período", async () => {
+    goals.set("global|||2026-10", 1000);
+    goals.set("global|||2026-11", 1500);
+    const rows: WidgetRow[] = [{ metric_1: 2000 }];
+    await applyGoalComparison(db, rows, [], 1, cmp, { from: "2026-10-01", to: "2026-11-30" }, ctx);
+    expect(rows[0]!.__cmp?.metric_1).toBe(2500);
+  });
+
+  it("dimensão sem meta (Fonte) fica '—' em vez de repetir o total", async () => {
+    goals.set("global|||2026-12", 1000);
+    const rows: WidgetRow[] = [{ dim_1: "Site", metric_1: 3 }];
+    await applyGoalComparison(db, rows, [{ field: "custom:fonte" }], 1, cmp, null, ctx);
+    expect(rows[0]!.__cmp?.metric_1).toBeNull();
+  });
+
+  it("métrica comparada escolhida e escopo fixo de operação", async () => {
+    goals.set("operation|op1||2026-12", 70);
+    const rows: WidgetRow[] = [{ metric_1: 1, metric_2: 80 }];
+    await applyGoalComparison(
+      db,
+      rows,
+      [],
+      2,
+      { ...cmp, goalMetricIndex: 1, goalScope: "operation", goalOperationId: "op1" },
+      null,
+      ctx
+    );
+    expect(rows[0]!.__cmp).toEqual({ metric_2: 70 });
+  });
+
+  it("sem chave de métrica não se aplica", async () => {
+    const rows: WidgetRow[] = [{ metric_1: 1 }];
+    expect(
+      await applyGoalComparison(db, rows, [], 1, { enabled: true, base: "goal" }, null, ctx)
+    ).toBe(false);
+    expect(rows[0]!.__cmp).toBeUndefined();
+  });
+
+  it("escalar do Card de fórmula", async () => {
+    goals.set("global|||2026-12", 42);
+    expect(await resolveGoalComparisonTotal(db, cmp, null, ctx)).toBe(42);
+  });
+});

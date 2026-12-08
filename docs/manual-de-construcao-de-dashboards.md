@@ -1,4 +1,7 @@
-<!-- Versão: 1.54 | Data: 19/11/2026 -->
+<!-- Versão: 1.55 | Data: 08/12/2026 -->
+<!-- v1.55 (08/12/2026): Comparação ganha a base "Meta" — compara com a meta
+     cadastrada (mês a mês, por responsável/operação) e abre a grade de
+     cadastro de valores direto do editor. -->
 <!-- v1.54 (19/11/2026): tabela de registros com o nome da coluna da Base e edição da Fase do negócio pelas fases do pipeline. -->
 <!-- v1.53 (19/11/2026): esquema por Base — cada Base tem os PRÓPRIOS campos
      (página da Base, Fase do negócio × Etapa do lead, nomes de tela do
@@ -2414,6 +2417,7 @@ Card. Configura `settings.comparison`:
 | "Mesmo período do ano passado" | `previous_year` | mesmo intervalo, um ano antes (29/02 vira 28/02) |
 | "Média de uma janela anterior" | `window_avg` | média por bucket equivalente numa janela maior |
 | "Mediana de uma janela anterior" | `window_median` | mediana por bucket equivalente numa janela maior |
+| "Meta" | `goal` | a META cadastrada (Configurações → Metas) da métrica de meta escolhida — sem segunda consulta; ver "Comparar com meta" abaixo |
 
 - **"Janela"** (só bases de janela): "Último trimestre" (`quarter`) / "Último
   semestre" (`semester`) / "Ano até agora" (`ytd`) / "Últimos 12 meses"
@@ -2434,8 +2438,38 @@ Card. Configura `settings.comparison`:
 - **"Série do período de comparação no gráfico (fantasma)"** (gráficos).
 - **"Rótulo de variação nas barras"** (Barra/Barra horizontal).
 
+**Comparar com meta** (base "Meta", `goal`) — campos próprios:
+
+- **"Meta"** (`goalMetric`): a métrica de meta (chave do registry de
+  Configurações → Metas). "+ Nova métrica de meta…" cria uma na hora (com a
+  opção "Valores em R$"; só administrador).
+- **"Cadastrar valores mês a mês"**: abre uma grade de 12 meses com três abas
+  — **Total**, **Por operação** e **Por responsável** — e o total do ano por
+  linha. Cole um bloco do Excel/Sheets direto nas células (espalha por meses
+  e linhas); o botão de copiar repete o 1º valor da linha nos 12 meses; só as
+  células alteradas são gravadas; célula vazia EXCLUI a meta (nunca vira 0).
+  São as MESMAS metas de Configurações → Metas. Somente administradores
+  gravam; os demais veem só leitura.
+- **"Métrica comparada"** (`goalMetricIndex`, só com 2+ métricas).
+- **"Meta do mês corrente"** (`goalMode`): "Meta cheia" (`full`, padrão) ou
+  "Proporcional aos dias úteis já passados" (`pace` — meses futuros não
+  contam, passados contam cheios).
+- **"Meta usada sem dimensão de responsável/operação"** (`goalScope`): "Total
+  da empresa" (`auto`, padrão), "De uma operação" ou "De um responsável"
+  (para widget já filtrado por ela).
+
+Como cada barra/linha escolhe a meta: dimensão de **mês** (Mês/ano, Nome do
+mês) → meta daquele mês; **Trimestre/Ano** → soma dos meses do bucket; sem
+dimensão de tempo → soma das metas dos meses do período (em "Todo o período",
+o mês corrente). Dimensão de **Responsável** → meta de cada responsável;
+**Operação** → meta da operação (na falta, soma dos responsáveis dela). Total
+vazio → soma das operações (ou dos responsáveis). Qualquer outra dimensão
+(Fonte, Fase, dia, semana…) não tem meta equivalente e mostra "—". A série
+fantasma e a coluna de valor aparecem como "(meta)".
+
 Regras: **sem período ativo ("Todo o período") não há comparação** (não
-existe "anterior" de um período infinito). Período personalizado ABERTO
+existe "anterior" de um período infinito) — exceto na base "Meta", que usa o
+mês corrente. Período personalizado ABERTO
 ("de X em diante", só a data inicial) COMPARA: a duração é contada até hoje
 e o período anterior termina na véspera do início; intervalo só-"Até" (sem
 data inicial) e início no futuro seguem sem comparação. Mutuamente exclusiva
@@ -3558,9 +3592,9 @@ referência.
 - **Formatos de data de dimensão (8)**: — (data), Dia da semana, Semana do
   ano, Semana do mês (restrita/cheia), Nome do mês, Mês/ano, Trimestre, Ano.
 - **Máscaras de data (3)**: dd/mm/aaaa, dd/mm/aa, mm/aa.
-- **Bases de comparação (5)**: Período anterior; Período anterior (mesmo dia
+- **Bases de comparação (6)**: Período anterior; Período anterior (mesmo dia
   útil); Mesmo período do ano passado; Média de uma janela anterior; Mediana
-  de uma janela anterior. **Janelas (4)**: Último trimestre, Último
+  de uma janela anterior; Meta. **Janelas (4)**: Último trimestre, Último
   semestre, Ano até agora, Últimos 12 meses.
 - **Janela de períodos do card (6)**: 3 meses, Este trimestre, 6 meses, Este
   semestre, Últimos 12 meses, Este ano.

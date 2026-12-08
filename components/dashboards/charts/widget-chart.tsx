@@ -1,3 +1,6 @@
+// Versão: 3.10 | Data: 08/12/2026
+// v3.10 (08/12/2026): série/coluna do valor comparado rotulada "(meta)" na
+//   comparação com meta (comparison.base = "goal").
 // Versão: 3.9 | Data: 10/10/2026
 // v3.9 (10/10/2026): número-herói do KPI com peso/tracking do registro de
 //   estilo (Operacional: 650 / -0.035em, tabular).
@@ -1446,7 +1449,7 @@ export const WidgetChart = memo(function WidgetChart({
                 yAxisId={axisOf(s.metricKey)}
                 type="monotone"
                 dataKey={s.cmpKey}
-                name={`${s.name} (comparação)`}
+                name={`${s.name} (${cmp?.base === "goal" ? "meta" : "comparação"})`}
                 stroke={seriesColor(s.dataKey, s.baseIndex)}
                 strokeWidth={2}
                 strokeDasharray="4 4"
@@ -2014,7 +2017,7 @@ export const WidgetChart = memo(function WidgetChart({
                   ? { stackId: "cmp" }
                   : {})}
               dataKey={s.cmpKey}
-              name={`${s.name} (comparação)`}
+              name={`${s.name} (${cmp?.base === "goal" ? "meta" : "comparação"})`}
               fill={seriesColor(s.dataKey, s.baseIndex)}
               fillOpacity={0.35}
               radius={horizontal ? [0, barR, barR, 0] : [barR, barR, 0, 0]}
@@ -2351,7 +2354,7 @@ function AppearanceTable({
       const entry = [{ key: m.key, label: m.label }];
       if (cmpColumns) {
         if (cmp!.settings.showBaseValue)
-          entry.push({ key: `${m.key}__cmp`, label: `${m.label} (comparação)` });
+          entry.push({ key: `${m.key}__cmp`, label: `${m.label} (${cmp?.base === "goal" ? "meta" : "comparação"})` });
         entry.push({ key: `${m.key}__var`, label: `Δ ${m.label}` });
       }
       return entry;
