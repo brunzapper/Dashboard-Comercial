@@ -1,3 +1,6 @@
+// Versão: 2.9 | Data: 08/12/2026
+// v2.9 (08/12/2026): BuilderSection aceita `toggle` — interruptor liga/
+//   desliga no cabeçalho (seção "Comparação e meta").
 // Versão: 2.8 | Data: 19/11/2026
 // v2.8 (19/11/2026): campo de dimensão/métrica/filtro pelo FieldPicker
 //   (seções por Base e tipo, Recentes, busca por código — esquema por Base).
@@ -166,25 +169,63 @@ export function BuilderSection({
   value,
   title,
   badge,
+  toggle,
   children,
 }: {
   value: string;
   title: string;
   badge?: string | null;
+  /**
+   * v2.9: interruptor liga/desliga no próprio cabeçalho (fora do botão do
+   * acordeão — controle interativo não pode ficar dentro de outro botão).
+   */
+  toggle?: {
+    checked: boolean;
+    onChange: (v: boolean) => void;
+    label: string;
+  };
   children: React.ReactNode;
 }) {
   return (
     <AccordionItem value={value} className="border-b-0">
-      <AccordionTrigger className="bg-foreground text-background hover:bg-foreground/90 my-1 rounded-md px-3 py-2.5 hover:no-underline [&>svg]:text-background/70">
-        <span className="flex items-center gap-2">
-          <span className="text-sm font-medium">{title}</span>
-          {badge ? (
-            <Badge variant="secondary" className="font-normal">
-              {badge}
-            </Badge>
-          ) : null}
-        </span>
-      </AccordionTrigger>
+      <div className="relative">
+        <AccordionTrigger
+          className={cn(
+            "bg-foreground text-background hover:bg-foreground/90 my-1 rounded-md px-3 py-2.5 hover:no-underline [&>svg]:text-background/70",
+            toggle && "pr-20"
+          )}
+        >
+          <span className="flex items-center gap-2">
+            <span className="text-sm font-medium">{title}</span>
+            {badge ? (
+              <Badge variant="secondary" className="font-normal">
+                {badge}
+              </Badge>
+            ) : null}
+          </span>
+        </AccordionTrigger>
+        {toggle ? (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={toggle.checked}
+            aria-label={toggle.label}
+            title={toggle.label}
+            onClick={() => toggle.onChange(!toggle.checked)}
+            className={cn(
+              "absolute top-1/2 right-9 inline-flex h-5 w-9 -translate-y-1/2 items-center rounded-full border border-background/30 transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              toggle.checked ? "bg-emerald-500" : "bg-background/25"
+            )}
+          >
+            <span
+              className={cn(
+                "bg-background inline-block size-4 rounded-full shadow transition-transform",
+                toggle.checked ? "translate-x-4" : "translate-x-0.5"
+              )}
+            />
+          </button>
+        ) : null}
+      </div>
       <AccordionContent className="flex flex-col gap-3 pt-1">
         {children}
       </AccordionContent>

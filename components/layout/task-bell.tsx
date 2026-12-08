@@ -116,7 +116,7 @@ export function TaskBell({ initialCount }: { initialCount: number }) {
   // Event bus: mutação de tarefa em qualquer lugar → badge (e lista, se
   // aberta) atualizam sem esperar navegação/refresh do layout.
   useDataChanged((d) => {
-    if (d.kind === "record") return;
+    if (d.kind === "record" || d.kind === "goal") return;
     if (open) reload();
     else startTransition(async () => setCount(await countTaskAlerts()));
   });

@@ -35,7 +35,9 @@ import { loadNonWorkingDays } from "@/lib/config/non-working-days";
 import { todayBrasiliaIso } from "@/lib/date/today";
 import { comparisonLabel, comparisonSpec } from "./comparison";
 import {
+  goalComparisonDisplay,
   isGoalComparison,
+  loadGoalIndicatorRule,
   resolveGoalComparisonTotal,
 } from "./goal-comparison";
 import { fetchFkLabels, runWidget } from "./engine";
@@ -281,6 +283,9 @@ export async function runCardWidget(
     const cmpBase = cmp?.base ?? "previous_period";
     // Comparar com META (08/12/2026): o escalar compara com a meta do escopo
     // fixo somada nos meses do período — sem segunda rodada da fórmula.
+    const goalRule = isGoalComparison(cmp)
+      ? await loadGoalIndicatorRule(supabase, cmp.goalMetric?.trim() ?? "")
+      : null;
     const goalCmp = isGoalComparison(cmp)
       ? await (async () => {
           let holidays: Set<string> | null = null;
@@ -292,6 +297,7 @@ export async function runCardWidget(
           return resolveGoalComparisonTotal(supabase, cmp, period, {
             todayIso: todayBrasiliaIso(),
             holidays,
+            rollup: goalRule?.rollup ?? null,
           }).catch(() => undefined);
         })()
       : undefined;
@@ -349,7 +355,7 @@ export async function runCardWidget(
           from: period?.from ?? "",
           to: period?.to ?? "",
           label: comparisonLabel(cmp, null),
-          settings: cmp,
+          settings: goalComparisonDisplay(cmp, goalRule?.direction),
         },
         card: {
           mode,

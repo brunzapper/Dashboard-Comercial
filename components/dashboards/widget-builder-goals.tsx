@@ -1,4 +1,11 @@
 "use client";
+// Versão: 2.0 | Data: 08/12/2026
+// v2.0 (08/12/2026): deixou de ser uma seção própria ("Dia útil e meta"):
+//   vira o bloco "Meses e dia útil" DENTRO de "Comparação e meta"
+//   (BusinessDayFields). A "Linha de meta" foi absorvida pela comparação com
+//   meta (o construtor converte a goalLine antiga ao abrir o widget); fica só
+//   o aviso para o caso raro de linha antiga convivendo com comparação de
+//   período, com o botão de removê-la.
 // Versão: 1.1 | Data: 20/07/2026
 // Seção "Dia útil e meta" do builder: (a) settings.periodWindow — janela de
 // períodos equivalentes com dropdown no card ("3 meses", "Este trimestre"…)
@@ -12,7 +19,7 @@
 // v1.1: campo "Janela própria (meses)" (windowMonths, alias legado) trocado
 // pela configuração da janela de períodos (periodWindow).
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { HelpHint } from "@/components/ui/help-hint";
 import {
@@ -22,7 +29,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { BUILTIN_GOAL_METRICS } from "@/lib/metas/metrics";
 import {
   PERIOD_WINDOW_LABELS,
   type BusinessDayAlignSettings,
@@ -30,46 +36,57 @@ import {
   type PeriodWindowKey,
   type PeriodWindowSettings,
 } from "@/lib/widgets/types";
-import { BuilderSection } from "./widget-builder-rows";
 
 // Ordem canônica de exibição das chaves da janela (mesma dos rótulos).
 const PW_ORDER = Object.keys(PERIOD_WINDOW_LABELS) as PeriodWindowKey[];
 
-export function GoalsSection({
+export function BusinessDayFields({
   bdAlign,
   onBdAlignChange,
   periodWindow,
   onPeriodWindowChange,
-  goalLine,
-  onGoalLineChange,
-  supportsGoalLine,
   hasMonthlyDim,
+  legacyGoalLine,
+  onRemoveLegacyGoalLine,
 }: {
   bdAlign: BusinessDayAlignSettings;
   onBdAlignChange: (v: BusinessDayAlignSettings) => void;
   periodWindow?: PeriodWindowSettings;
   onPeriodWindowChange: (v: PeriodWindowSettings | undefined) => void;
-  goalLine: GoalLineSettings;
-  onGoalLineChange: (v: GoalLineSettings) => void;
-  supportsGoalLine: boolean;
   hasMonthlyDim: boolean;
+  /** goalLine antiga ainda ligada (convive com comparação de período). */
+  legacyGoalLine?: GoalLineSettings | null;
+  onRemoveLegacyGoalLine?: () => void;
 }) {
   const patchAlign = (p: Partial<BusinessDayAlignSettings>) =>
     onBdAlignChange({ ...bdAlign, ...p });
-  const patchGoal = (p: Partial<GoalLineSettings>) =>
-    onGoalLineChange({ ...goalLine, ...p });
   const pwEnabled = periodWindow != null;
   const pwOptions = periodWindow?.options ?? [];
   const patchPw = (p: Partial<PeriodWindowSettings>) =>
     onPeriodWindowChange({ ...(periodWindow ?? {}), ...p });
-  const badgeParts = [
-    pwEnabled ? "Janela" : null,
-    bdAlign.enabled ? "Dia útil" : null,
-    goalLine.enabled ? "Meta" : null,
-  ].filter(Boolean);
-  const badge = badgeParts.length > 0 ? badgeParts.join(" + ") : null;
   return (
-    <BuilderSection value="dia-util-meta" title="Dia útil e meta" badge={badge}>
+    <div className="flex flex-col gap-3 border-t pt-3">
+      <p className="text-sm font-medium">Meses e dia útil</p>
+      {legacyGoalLine?.enabled ? (
+        <div className="bg-muted/50 flex flex-col gap-2 rounded-md p-2 text-xs">
+          <span>
+            Este gráfico ainda tem a linha de meta antiga (métrica &quot;
+            {legacyGoalLine.metric ?? "mrr"}&quot;). Para editá-la aqui, troque
+            &quot;Comparar com&quot; para &quot;Meta&quot;.
+          </span>
+          {onRemoveLegacyGoalLine ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="self-start"
+              onClick={onRemoveLegacyGoalLine}
+            >
+              Remover a linha antiga
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       <label className="flex items-center gap-2 text-sm">
         <Checkbox
           checked={pwEnabled}
@@ -216,95 +233,6 @@ export function GoalsSection({
         </>
       ) : null}
 
-      {supportsGoalLine ? (
-        <>
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox
-              checked={goalLine.enabled ?? false}
-              onCheckedChange={(v) => patchGoal({ enabled: v === true })}
-            />
-            Linha de meta no gráfico
-          </label>
-          {goalLine.enabled ? (
-            <>
-              <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
-                <span>
-                  Meta mensal (Configurações → Metas) como linha tracejada.
-                </span>
-                <HelpHint ariaLabel="Como a linha de meta funciona">
-                  <p>
-                    Desenhada sobre os buckets mensais. Modo &quot;ritmo&quot;
-                    = meta ideal acumulada até o dia útil corrente (meta ÷
-                    dias úteis × N); meses passados usam a meta cheia, futuros
-                    ficam sem linha.
-                  </p>
-                </HelpHint>
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="flex flex-col gap-1.5">
-                  <Label>Métrica da meta</Label>
-                  <Input
-                    value={goalLine.metric ?? ""}
-                    placeholder="mrr"
-                    list="goal-metric-keys"
-                    onChange={(e) =>
-                      patchGoal({ metric: e.target.value.trim() || undefined })
-                    }
-                  />
-                  <datalist id="goal-metric-keys">
-                    {BUILTIN_GOAL_METRICS.map((m) => (
-                      <option key={m.key} value={m.key}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </datalist>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label>Modo</Label>
-                  <Select
-                    value={goalLine.mode ?? "monthly"}
-                    onValueChange={(v) =>
-                      patchGoal({ mode: v as GoalLineSettings["mode"] })
-                    }
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="monthly">Meta mensal cheia</SelectItem>
-                      <SelectItem value="pace">
-                        Ritmo (ideal por dia útil)
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="flex flex-col gap-1.5">
-                  <Label>Rótulo</Label>
-                  <Input
-                    value={goalLine.label ?? ""}
-                    placeholder="Meta"
-                    onChange={(e) =>
-                      patchGoal({ label: e.target.value || undefined })
-                    }
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label>Cor (opcional)</Label>
-                  <Input
-                    value={goalLine.color ?? ""}
-                    placeholder="#94a3b8"
-                    onChange={(e) =>
-                      patchGoal({ color: e.target.value.trim() || undefined })
-                    }
-                  />
-                </div>
-              </div>
-            </>
-          ) : null}
-        </>
-      ) : null}
-    </BuilderSection>
+    </div>
   );
 }

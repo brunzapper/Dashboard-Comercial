@@ -1,4 +1,7 @@
-// Versão: 1.1 | Data: 02/10/2026
+// Versão: 1.2 | Data: 08/12/2026
+// v1.2 (08/12/2026): botão "Metas mês a mês" por indicador — a MESMA grade
+//   (GoalValuesSheet) do "Comparar com meta" dos gráficos, da Tabela Livre e
+//   da Tree: Total / por operação / por responsável.
 // v1.1 (02/10/2026): (a) ordem dos indicadores (↑/↓ — moveIndicator); (b)
 //   faixa "Atenção" configurável (attentionPct; vazio = 2× a tolerância); (c)
 //   o editor do realizado é o `RealizedFormulaFields` compartilhado com a Tree
@@ -17,7 +20,15 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  CalendarRange,
+  Pencil,
+  Plus,
+  Trash2,
+} from "lucide-react";
+import { GoalValuesSheet } from "@/components/dashboards/goal-values-sheet";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -122,6 +133,7 @@ export function IndicatorsManager({
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [toDelete, setToDelete] = useState<IndicatorDef | null>(null);
+  const [gridFor, setGridFor] = useState<IndicatorDef | null>(null);
   const [pending, startTransition] = useTransition();
   const ownerName = useMemo(
     () => new Map(responsibles.map((r) => [r.id, r.label])),
@@ -132,6 +144,17 @@ export function IndicatorsManager({
 
   return (
     <section className="flex flex-col gap-3">
+      {gridFor ? (
+        <GoalValuesSheet
+          key={gridFor.key}
+          onOpenChange={(v) => {
+            if (!v) setGridFor(null);
+          }}
+          metricKey={gridFor.key}
+          metricLabel={gridFor.label}
+          money={gridFor.unit === "moeda"}
+        />
+      ) : null}
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">Indicadores</h2>
@@ -213,6 +236,15 @@ export function IndicatorsManager({
                         }
                       >
                         <ArrowDown className="size-4" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label={`Metas mês a mês — ${d.label}`}
+                        title="Metas mês a mês (total, operação, responsável)"
+                        onClick={() => setGridFor(d)}
+                      >
+                        <CalendarRange className="size-4" />
                       </Button>
                       <Button
                         size="icon"

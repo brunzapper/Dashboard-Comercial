@@ -1,4 +1,5 @@
-<!-- Versão: 3.8 | Data: 08/12/2026 -->
+<!-- Versão: 3.9 | Data: 08/12/2026 -->
+<!-- v3.9 (08/12/2026): §4.1 — comparação com meta INTEGRADA ao catálogo de indicadores (rollup/direção) e grade única em 4 superfícies + evento "goal". -->
 <!-- v3.8 (08/12/2026): §4.1 — base de comparação "goal" (Comparar com meta) + grade de metas mês a mês no construtor. -->
 <!-- v3.7 (19/11/2026): §4.29 — tabela de registros usa rótulo e opções da Base (edição inline da Fase do negócio). -->
 <!-- v3.6 (19/11/2026): §4.29 completo — fases 2–6 do esquema por Base (trigger, rótulo de UI do Bitrix, fases por pipeline, página da Base, CSV "é o mesmo dado?", FieldPicker, Métricas salvas). -->
@@ -2381,7 +2382,24 @@ invariantes 9/10).
   meses do período). Os renderizadores não mudam (lêem `__cmp`). A grade de
   cadastro do construtor (`GoalValuesSheet` → `goal-grid-actions.ts`) escreve
   SÓ por `upsertGoalTarget`/`deleteGoalTarget` (célula vazia exclui; gate
-  admin + área `metas`). RPCs INTOCADOS.
+  admin + área `metas`). Em Barra/Linha a meta também vira a linha
+  tracejada `__goal` (`drawsGoalLine`; `comparison.goalLine !== false`) — sem
+  ela a comparação só aparecia na dica. A goalLine antiga foi ABSORVIDA no
+  construtor (abre convertida; `settings.goalLine` segue lida pelo engine p/
+  presets/JSON e vence se ainda estiver ligada). "pace" com o alinhamento por
+  dia útil ativo usa o N do align em todos os meses. A UI é UMA seção,
+  "Comparação e meta", com interruptor no cabeçalho (`BuilderSection.toggle`)
+  e o bloco "Meses e dia útil" dentro. **Integração (08/12/2026):** a meta de
+  vários meses segue o `rollup` do INDICADOR da chave (`rollupMonths` — o
+  MESMO da Tabela Livre/Tree; `loadGoalIndicatorRule`), pace só em "soma", e
+  `direction: menor_melhor` liga `invertColors` por padrão
+  (`goalComparisonDisplay`). "+ Nova meta" no construtor cria INDICADOR
+  (`createGoalMetricQuick` → `validateIndicatorSave`, sem realizado), nunca
+  linha solta no `sync_config`. A grade `GoalValuesSheet` é ÚNICA e abre em 4
+  superfícies (comparação do gráfico, Configurações → Metas › Indicadores,
+  linha de indicador da Tabela Livre, nó de indicador da Tree); toda escrita
+  de meta pelas superfícies do painel emite `emitDataChanged({kind:"goal"})`
+  e engine/Tabela Livre/Tree re-buscam. RPCs INTOCADOS.
 - **Base de comparação `previous_period_bd`**: período anterior com o `to`
   recortado no N-ésimo dia útil do último mês do range ("vs. mês anterior no
   mesmo dia útil" dos KPIs). `comparisonSpec` segue pura — o contexto

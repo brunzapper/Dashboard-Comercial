@@ -17,11 +17,10 @@ import { isSettingsAreaDenied } from "@/lib/auth/access";
 import { getActiveOrgId } from "@/lib/auth/org";
 import { getSessionInfo } from "@/lib/auth/session";
 import { goalMetricKeyFromLabel } from "@/lib/metas/metrics";
-import {
-  deleteGoalTarget,
-  registerGoalMetrics,
-  upsertGoalTarget,
-} from "@/lib/metas/upsert";
+import { deleteGoalTarget, upsertGoalTarget } from "@/lib/metas/upsert";
+import { DEFAULT_TOLERANCE_PCT, type IndicatorRollup } from "@/lib/indicators/model";
+import { validateIndicatorSave } from "@/lib/indicators/validate";
+import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 
 export type GoalGridScope = "global" | "operation" | "responsible";
@@ -41,6 +40,13 @@ export interface GoalGridData {
   operations: { id: string; label: string }[];
   responsibles: { id: string; label: string }[];
   cells: GoalGridCell[];
+  /**
+   * Regra de totalização do indicador da chave (a coluna "Ano" e a meta de
+   * vários meses no gráfico seguem a mesma). null = chave sem indicador ⇒ soma.
+   */
+  rollup: IndicatorRollup | null;
+  /** Unidade do indicador (moeda formata em R$). */
+  unit: string | null;
 }
 
 const METRIC_RE = /^[a-z0-9_]{1,40}$/;
@@ -66,6 +72,8 @@ export async function loadGoalGrid(
     operations: [],
     responsibles: [],
     cells: [],
+    rollup: null,
+    unit: null,
   };
   const session = await getSessionInfo();
   if (!session) return { ...empty, message: "Sessão expirada." };
@@ -74,7 +82,14 @@ export async function loadGoalGrid(
   if (!validYear(year)) return { ...empty, message: "Ano inválido." };
 
   const supabase = await createClient();
-  const [canEdit, goalsRes, opsRes, respsRes] = await Promise.all([
+  const orgId = await getActiveOrgId();
+  let indQuery = supabase
+    .from("indicators")
+    .select("rollup, unit")
+    .eq("key", key)
+    .limit(1);
+  if (orgId) indQuery = indQuery.eq("organization_id", orgId);
+  const [canEdit, goalsRes, opsRes, respsRes, indRes] = await Promise.all([
     canEditGoals(),
     supabase
       .from("goals")
@@ -93,6 +108,7 @@ export async function loadGoalGrid(
       .eq("active", true)
       .is("canonical_id", null)
       .order("display_name"),
+    indQuery.maybeSingle(),
   ]);
   if (goalsRes.error) return { ...empty, message: goalsRes.error.message };
 
@@ -120,6 +136,8 @@ export async function loadGoalGrid(
       label: r.display_name as string,
     })),
     cells,
+    rollup: (indRes.data?.rollup as IndicatorRollup | undefined) ?? null,
+    unit: (indRes.data?.unit as string | undefined) ?? null,
   };
 }
 
@@ -207,25 +225,72 @@ export async function saveGoalGrid(
   };
 }
 
-/** Cria uma métrica de meta a partir do construtor; devolve a chave gerada. */
-export async function createGoalMetricQuick(
-  label: string,
-  money?: boolean
-): Promise<{ ok: boolean; message?: string; key?: string; label?: string }> {
+/**
+ * Cria a métrica de meta a partir do construtor COMO INDICADOR (0149) — o
+ * MESMO catálogo de Configurações → Metas, das colunas de meta da Tabela Livre
+ * e dos nós de indicador da Tree: criada no gráfico, aparece em todos eles com
+ * unidade, regra de totalização e sentido. Sem fórmula de realizado (o
+ * realizado do gráfico é a própria consulta do widget; a fórmula pode ser
+ * completada depois em Configurações → Metas). Chave já existente como
+ * indicador é REAPROVEITADA (mesmo nome = mesma meta).
+ */
+export async function createGoalMetricQuick(input: {
+  label: string;
+  unit?: string;
+  rollup?: string;
+  direction?: string;
+}): Promise<{ ok: boolean; message?: string; key?: string; label?: string; money?: boolean }> {
   if (!(await canEditGoals()))
-    return { ok: false, message: "Apenas administradores criam métricas de meta." };
-  const clean = String(label ?? "").trim().slice(0, 60);
-  if (!clean) return { ok: false, message: "Informe o nome da métrica." };
+    return { ok: false, message: "Apenas administradores criam metas." };
+  const clean = String(input?.label ?? "").trim().slice(0, 60);
+  if (!clean) return { ok: false, message: "Informe o nome da meta." };
   const key = goalMetricKeyFromLabel(clean);
   if (!key) return { ok: false, message: "Nome inválido para gerar a chave." };
   const supabase = await createClient();
   const orgId = await getActiveOrgId();
-  const { error } = await registerGoalMetrics(supabase, orgId, [
-    { key, label: clean, ...(money === true ? { money: true } : {}) },
-  ]);
-  if (error) return { ok: false, message: error };
-  // Chave já existente é reaproveitada (mesmo nome = mesma métrica).
-  return { ok: true, key, label: clean };
+  if (!orgId) return { ok: false, message: "Organização ativa não encontrada." };
+
+  const { data: existing } = await supabase
+    .from("indicators")
+    .select("key, label, unit")
+    .eq("organization_id", orgId)
+    .eq("key", key)
+    .maybeSingle();
+  if (existing)
+    return {
+      ok: true,
+      key,
+      label: existing.label as string,
+      money: existing.unit === "moeda",
+    };
+
+  const { data: last } = await supabase
+    .from("indicators")
+    .select("sort_order")
+    .eq("organization_id", orgId)
+    .order("sort_order", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const v = await validateIndicatorSave(supabase, orgId, {
+    key,
+    label: clean,
+    unit: input.unit ?? "quantidade",
+    rollup: input.rollup ?? "soma",
+    direction: input.direction ?? "maior_melhor",
+    tolerancePct: DEFAULT_TOLERANCE_PCT,
+    realized: null,
+    sortOrder: Number(last?.sort_order ?? 0) + 1,
+  });
+  if (!v.ok) return { ok: false, message: v.message };
+  const session = await getSessionInfo();
+  const { error } = await supabase.from("indicators").insert({
+    ...v.row,
+    organization_id: orgId,
+    created_by: session?.user.id ?? null,
+  });
+  if (error) return { ok: false, message: error.message };
+  revalidatePath("/configuracoes/metas");
+  return { ok: true, key, label: clean, money: v.row.unit === "moeda" };
 }
 
 /** Operações/responsáveis (principais) ativos — seletor de escopo fixo. */

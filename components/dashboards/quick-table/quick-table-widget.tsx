@@ -94,7 +94,7 @@ import {
   BUS_REFETCH_DELAY_MS,
   useRefetchOrigin,
 } from "@/lib/feedback/use-refetch-origin";
-import { useDataChanged } from "@/lib/tasks/events";
+import { emitDataChanged, useDataChanged } from "@/lib/tasks/events";
 import {
   runQuickTable,
   type QuickTableResult,
@@ -278,8 +278,16 @@ export function QuickTableWidget({
   // Event bus: registro mudou (mutação local ou realtime) → re-busca o BI
   // (paridade com o kanban; o fingerprint sozinho não cobre mudança de DADO).
   const [dataTick, setDataTick] = useState(0);
+  // Meta gravada por ESTA tabela já re-busca pelo goalTick — o eco do próprio
+  // aviso no bus é ignorado (evita a segunda consulta).
+  const ownGoalEmitRef = useRef(0);
   useDataChanged((d) => {
-    if (d.kind === "record") setDataTick((t) => t + 1);
+    if (d.kind === "goal" && ownGoalEmitRef.current > 0) {
+      ownGoalEmitRef.current -= 1;
+      return;
+    }
+    // "goal": metas gravadas em outra superfície (grade mês a mês, Tree).
+    if (d.kind === "record" || d.kind === "goal") setDataTick((t) => t + 1);
   });
   // Origem do refetch (v1.5): escopo/config mudou (usuário) × só o dataTick do
   // bus (fundo). O escopo efetivo deste widget inclui a config BI/expressões.
@@ -373,7 +381,12 @@ export function QuickTableWidget({
           month,
           target: parsed,
         });
-        if (res.ok) setGoalTick((t) => t + 1);
+        if (res.ok) {
+          setGoalTick((t) => t + 1);
+          // Gráficos com meta e Trees do painel leem a mesma meta.
+          ownGoalEmitRef.current += 1;
+          emitDataChanged({ kind: "goal" });
+        }
         return res;
       },
       revert: () =>

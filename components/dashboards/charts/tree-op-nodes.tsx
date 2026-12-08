@@ -1,4 +1,6 @@
-// Versão: 1.4 | Data: 11/10/2026
+// Versão: 1.5 | Data: 08/12/2026
+// v1.5 (08/12/2026): nó de indicador abre "Metas mês a mês" — a MESMA grade
+//   (GoalValuesSheet) do gráfico, da Tabela Livre e de Configurações → Metas.
 // v1.4 (11/10/2026): valores do indicador por `FitNumber` (abreviação de
 //   números grandes — "125,4k" só quando não cabe, por padrão); a tabela sai
 //   de `table-fixed` quando o cartão cresce ("Ajustar o cartão"); o
@@ -38,6 +40,7 @@
 // indicador.
 "use client";
 
+import { GoalValuesSheet } from "@/components/dashboards/goal-values-sheet";
 import { createContext, useContext, useMemo, useState } from "react";
 import {
   ArrowDown,
@@ -933,6 +936,8 @@ function IndicatorFormSections({
   const rows = indicatorRows(ind);
   const [goalSaving, setGoalSaving] = useState<string | null>(null);
   const [goalError, setGoalError] = useState<string | null>(null);
+  // v1.5: a MESMA grade de metas mês a mês do gráfico/Tabela Livre/Config.
+  const [gridOpen, setGridOpen] = useState(false);
   const indicatorLabel = indicatorOptions.find((o) => o.value === ind.indicator)?.label ?? null;
   const setRows = (next: IndicatorRow[]) => setInd({ ...ind, rows: next });
   const moveRow = (i: number, d: -1 | 1) => {
@@ -962,6 +967,23 @@ function IndicatorFormSections({
         >
           <ExternalLink className="size-3" /> Abrir o catálogo de indicadores
         </a>
+        {ind.indicator ? (
+          <button
+            type="button"
+            className="text-primary self-start text-xs underline"
+            onClick={() => setGridOpen(true)}
+          >
+            Metas mês a mês (total, operação, responsável)
+          </button>
+        ) : null}
+        {gridOpen && ind.indicator ? (
+          <GoalValuesSheet
+            key={ind.indicator}
+            onOpenChange={setGridOpen}
+            metricKey={ind.indicator}
+            metricLabel={indicatorLabel ?? ind.indicator}
+          />
+        ) : null}
       </Section>
 
       <Section

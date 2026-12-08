@@ -1,4 +1,6 @@
-// Versão: 1.1 | Data: 02/10/2026
+// Versão: 1.2 | Data: 08/12/2026
+// v1.2 (08/12/2026): linha ligada a indicador abre "Metas mês a mês" — a
+//   MESMA grade (GoalValuesSheet) do gráfico e de Configurações → Metas.
 // v1.1 (02/10/2026): METAS (a Tabela Livre absorveu a Tabela de metas).
 //  - ColumnPanel: tipos "Rótulo da linha", "Metas por mês" (meses pelo
 //    seletor — fixos ou os do período, nunca "2026-10, 2026-11" digitado — e
@@ -19,6 +21,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Trash2 } from "lucide-react";
+import { GoalValuesSheet } from "@/components/dashboards/goal-values-sheet";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -483,6 +486,8 @@ export function RowPanel({
   const metrics = useGoalMetrics();
   const names = useResponsibleNames();
   const [repeatOpen, setRepeatOpen] = useState(false);
+  // v1.2: a MESMA grade de metas mês a mês do "Comparar com meta".
+  const [gridOpen, setGridOpen] = useState(false);
   const [repeatPick, setRepeatPick] = useState<Set<string>>(() => new Set());
   const indicatorOptions: ComboboxOption[] = useMemo(
     () => metrics.map((m) => ({ value: m.key, label: m.label })),
@@ -601,14 +606,37 @@ export function RowPanel({
                 placeholder="— indicador —"
                 aria-label="Indicador da linha"
               />
-              <a
-                href="/configuracoes/metas"
-                target="_blank"
-                rel="noreferrer"
-                className="text-primary self-start text-xs underline-offset-2 hover:underline"
-              >
-                Criar/editar indicadores e metas
-              </a>
+              <div className="flex flex-wrap gap-3">
+                {ind.indicator ? (
+                  <button
+                    type="button"
+                    className="text-primary text-xs underline-offset-2 hover:underline"
+                    onClick={() => setGridOpen(true)}
+                  >
+                    Metas mês a mês
+                  </button>
+                ) : null}
+                <a
+                  href="/configuracoes/metas"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-primary text-xs underline-offset-2 hover:underline"
+                >
+                  Criar/editar indicadores e metas
+                </a>
+              </div>
+              {gridOpen && ind.indicator ? (
+                <GoalValuesSheet
+                  key={ind.indicator}
+                  onOpenChange={setGridOpen}
+                  metricKey={ind.indicator}
+                  metricLabel={
+                    metrics.find((m) => m.key === ind.indicator)?.label ??
+                    ind.indicator
+                  }
+                  money={metrics.find((m) => m.key === ind.indicator)?.money}
+                />
+              ) : null}
             </div>
             <div className="flex flex-col gap-1.5">
               <Label className="text-xs">Responsável</Label>

@@ -825,6 +825,11 @@ export interface ComparisonSettings {
   goalScope?: "auto" | "operation" | "responsible";
   goalOperationId?: string | null;
   goalResponsibleId?: string | null;
+  // Barra/Linha: desenha a meta como linha tracejada (série `__goal`, a mesma
+  // da goalLine). Ausente/true = desenha; false = só variação/tooltip.
+  goalLine?: boolean;
+  goalLineLabel?: string; // default "Meta"
+  goalLineColor?: string;
 }
 export interface ComparisonWidgetSettings {
   comparison?: ComparisonSettings;

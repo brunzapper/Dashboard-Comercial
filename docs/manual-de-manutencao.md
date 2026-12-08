@@ -761,7 +761,8 @@ Ensure-only: nada já existente é sobrescrito. Runbook PÓS-geração:
 qualquer widget de barra/linha/tabela agregada com dimensão de data mensal,
 ex.: "Mês/ano"):
 
-1. Editar o widget → seção **"Dia útil e meta"** → marcar **"Janela de meses
+1. Editar o widget → seção **"Comparação e meta"** → bloco **"Meses e dia
+   útil"** → marcar **"Janela de meses
    no card (períodos equivalentes)"**.
 2. Escolher quais opções aparecem no dropdown ("3 meses", "Este trimestre",
    "6 meses", "Este semestre", "Últimos 12 meses", "Este ano"), a **janela

@@ -14,7 +14,11 @@ vi.mock("@/lib/metas/resolve", () => ({
 import { comparisonLabel, comparisonSpec } from "./comparison";
 import {
   applyGoalComparison,
+  alignedPaceFraction,
   bucketGoalMonths,
+  combineMonthGoals,
+  drawsGoalLine,
+  goalComparisonDisplay,
   monthsBetween,
   paceFraction,
   periodGoalMonths,
@@ -94,6 +98,49 @@ describe("goal comparison — puros", () => {
   });
 });
 
+describe("linha de meta e pace alinhado", () => {
+  it("desenha a linha só em barra/linha e respeita goalLine:false", () => {
+    expect(drawsGoalLine("barra", cmp)).toBe(true);
+    expect(drawsGoalLine("linha", cmp)).toBe(true);
+    expect(drawsGoalLine("tabela", cmp)).toBe(false);
+    expect(drawsGoalLine("barra", { ...cmp, goalLine: false })).toBe(false);
+  });
+
+  it("pace com o N do alinhamento vale para todos os meses", () => {
+    const h = new Set<string>();
+    expect(alignedPaceFraction({ y: 2026, m: 1 }, 5, h)).toBeCloseTo(5 / 22);
+    expect(alignedPaceFraction({ y: 2026, m: 1 }, 40, h)).toBe(1);
+  });
+});
+
+describe("integração com o indicador da chave", () => {
+  const q = [
+    { y: 2026, m: 10 },
+    { y: 2026, m: 11 },
+    { y: 2026, m: 12 },
+  ];
+  it("saldo (último) usa o último mês com meta; média faz a média", () => {
+    expect(combineMonthGoals(q, [500, 540, null], cmp, { ...ctx, rollup: "ultimo" })).toBe(540);
+    expect(combineMonthGoals(q, [10, 20, null], cmp, { ...ctx, rollup: "media" })).toBe(15);
+    expect(combineMonthGoals(q, [10, 20, 30], cmp, { ...ctx, rollup: "soma" })).toBe(60);
+  });
+  it("premissa não totaliza vários meses, mas vale num mês só", () => {
+    expect(combineMonthGoals(q, [1, 2, 3], cmp, { ...ctx, rollup: "nenhum" })).toBeNull();
+    expect(combineMonthGoals([q[0]!], [7], cmp, { ...ctx, rollup: "nenhum" })).toBe(7);
+  });
+  it("pace só rateia a soma (saldo não acumula por dia útil)", () => {
+    const pace = { ...cmp, goalMode: "pace" as const };
+    const c = { ...ctx, holidays: new Set<string>() };
+    expect(combineMonthGoals([q[2]!], [100], pace, { ...c, rollup: "ultimo" })).toBe(100);
+    expect(combineMonthGoals([q[2]!], [100], pace, { ...c, rollup: "soma" })!).toBeLessThan(100);
+  });
+  it("menor é melhor inverte as cores, salvo escolha explícita", () => {
+    expect(goalComparisonDisplay(cmp, "menor_melhor").invertColors).toBe(true);
+    expect(goalComparisonDisplay({ ...cmp, invertColors: false }, "menor_melhor").invertColors).toBe(false);
+    expect(goalComparisonDisplay(cmp, "maior_melhor").invertColors).toBeUndefined();
+  });
+});
+
 describe("applyGoalComparison", () => {
   it("mês × responsável: cada linha recebe a meta da sua célula", async () => {
     goals.set("responsible||r1|2026-1", 100);
@@ -112,7 +159,7 @@ describe("applyGoalComparison", () => {
       { from: "2026-01-01", to: "2026-02-28" },
       ctx
     );
-    expect(ok).toBe(true);
+    expect(ok).toBe("metric_1");
     expect(rows.map((r) => r.__cmp?.metric_1)).toEqual([100, 120, null]);
   });
 
@@ -150,7 +197,7 @@ describe("applyGoalComparison", () => {
     const rows: WidgetRow[] = [{ metric_1: 1 }];
     expect(
       await applyGoalComparison(db, rows, [], 1, { enabled: true, base: "goal" }, null, ctx)
-    ).toBe(false);
+    ).toBeNull();
     expect(rows[0]!.__cmp).toBeUndefined();
   });
 

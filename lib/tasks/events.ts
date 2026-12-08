@@ -1,3 +1,6 @@
+// Versão: 1.3 | Data: 08/12/2026
+// v1.3 (08/12/2026): kind "goal" — metas (goals) gravadas pela grade mês a mês
+//   (GoalValuesSheet): gráficos, Tabelas Livres e Trees abertas re-buscam.
 // Versão: 1.2 | Data: 28/07/2026
 // Event bus CLIENT-SIDE de mudanças de tarefas/comentários/registros: mutação
 // concluída em qualquer superfície → emitDataChanged → assinantes (widget
@@ -15,7 +18,7 @@ import { useEffect, useRef } from "react";
 export const DATA_CHANGED_EVENT = "app:tasks-changed";
 
 export interface DataChangedDetail {
-  kind: "task" | "comment" | "record" | "agenda_note";
+  kind: "task" | "comment" | "record" | "agenda_note" | "goal";
   recordId?: string | null;
   taskId?: string | null;
   boardId?: string | null;

@@ -210,6 +210,7 @@ import {
   BUS_REFETCH_DELAY_MS,
   useRefetchOrigin,
 } from "@/lib/feedback/use-refetch-origin";
+import { emitDataChanged, useDataChanged } from "@/lib/tasks/events";
 import { useBulkSelection } from "@/lib/feedback/use-bulk-selection";
 import {
   allSelectableRefs,
@@ -628,6 +629,10 @@ export function TreeWidget({
   const requestsKey = JSON.stringify(requests);
   // v1.14: `valuesTick` re-busca os números depois de editar uma meta no nó.
   const [valuesTick, setValuesTick] = useState(0);
+  // Meta gravada em outra superfície (grade mês a mês, 08/12/2026).
+  useDataChanged((d) => {
+    if (d.kind === "goal") setValuesTick((t) => t + 1);
+  });
   const valuesKey = `${requestsKey}|${boardScopeKey ?? ""}|${valuesTick}`;
   const [values, setValues] = useState<{ key: string; data: TreeIndicatorValues } | null>(
     null
@@ -1282,6 +1287,9 @@ export function TreeWidget({
                   return false;
                 }
                 setValuesTick((n) => n + 1);
+                // Outras superfícies do painel (gráficos com meta, Tabelas
+                // Livres) leem a mesma meta.
+                emitDataChanged({ kind: "goal" });
                 return true;
               }
             : undefined

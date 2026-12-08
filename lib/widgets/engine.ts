@@ -1,7 +1,8 @@
 // Versão: 1.16 | Data: 08/12/2026
 // v1.16 (08/12/2026): "Comparar com meta" (comparison.base = "goal") — o
 //   `__cmp` de cada linha recebe a meta cadastrada (applyGoalComparison,
-//   lib/widgets/goal-comparison.ts), sem segunda consulta. RPCs intocados.
+//   lib/widgets/goal-comparison.ts), sem segunda consulta, e em Barra/Linha
+//   a meta é desenhada como a linha tracejada `__goal`. RPCs intocados.
 // Versão: 1.15 | Data: 10/10/2026
 // v1.15 (10/10/2026): filtro "Tem tarefa" (`task:`) resolvido no engine — vira
 //   `id in (...)` antes do RPC (resolveTaskFilters).
@@ -246,7 +247,13 @@ import {
 } from "@/lib/date/business-days";
 import { loadNonWorkingDays } from "@/lib/config/non-working-days";
 import { loadGoalMetrics } from "@/lib/config/goal-metrics";
-import { applyGoalComparison, isGoalComparison } from "./goal-comparison";
+import {
+  applyGoalComparison,
+  drawsGoalLine,
+  goalComparisonDisplay,
+  isGoalComparison,
+  loadGoalIndicatorRule,
+} from "./goal-comparison";
 import {
   correspondenceMapForSources,
   unifiedMemberRef,
@@ -3286,14 +3293,19 @@ export async function runWidget(
   // ids crus). Falha degrada sem a variação, nunca derruba o widget.
   if (isGoalComparison(cmpSettings) && !comparisonMeta) {
     try {
-      let holidays: Set<string> | null = null;
-      if (cmpSettings.goalMode === "pace") {
+      let holidays: Set<string> | null =
+        bdAlignCtx?.n != null ? bdAlignCtx.holidays : null;
+      if (cmpSettings.goalMode === "pace" && !holidays) {
         try {
           holidays = await loadNonWorkingDays(supabase);
         } catch {
           holidays = new Set();
         }
       }
+      const rule = await loadGoalIndicatorRule(
+        supabase,
+        cmpSettings.goalMetric?.trim() ?? ""
+      );
       const applied = await applyGoalComparison(
         supabase,
         rows,
@@ -3301,15 +3313,34 @@ export async function runWidget(
         config.metrics.length,
         cmpSettings,
         period,
-        { todayIso: todayBrasiliaIso(), holidays }
+        {
+          todayIso: todayBrasiliaIso(),
+          holidays,
+          alignN: bdAlignCtx?.n ?? null,
+          rollup: rule.rollup,
+        }
       );
+      // Barra/Linha: a meta também vira a linha tracejada (`__goal`) — sem
+      // isto a comparação só aparecia na dica do gráfico. A goalLine antiga,
+      // se ainda ligada no widget, vence (já preencheu goalLineMeta).
+      if (applied && !goalLineMeta && drawsGoalLine(config.visual_type, cmpSettings)) {
+        for (const r of rows) r.__goal = r.__cmp?.[applied] ?? null;
+        const metricKey = cmpSettings.goalMetric!.trim();
+        const registry = await loadGoalMetrics(supabase).catch(() => []);
+        goalLineMeta = {
+          label: cmpSettings.goalLineLabel?.trim() || "Meta",
+          mode: cmpSettings.goalMode === "pace" ? "pace" : "monthly",
+          ...(cmpSettings.goalLineColor ? { color: cmpSettings.goalLineColor } : {}),
+          money: registry.find((m) => m.key === metricKey)?.money === true,
+        };
+      }
       if (applied) {
         comparisonMeta = {
           base: "goal",
           from: period?.from ?? "",
           to: period?.to ?? "",
           label: comparisonLabel(cmpSettings, null),
-          settings: cmpSettings,
+          settings: goalComparisonDisplay(cmpSettings, rule.direction),
         };
       }
     } catch {

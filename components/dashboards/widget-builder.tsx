@@ -1,4 +1,7 @@
-// Versão: 1.34 | Data: 19/11/2026
+// Versão: 1.35 | Data: 08/12/2026
+// v1.35 (08/12/2026): "Comparação e meta" — uma seção só, com interruptor no
+//   cabeçalho; "Meses e dia útil" vive dentro dela; a Linha de meta antiga
+//   abre convertida em comparação com meta (desenhada no gráfico).
 // v1.34 (19/11/2026): seletor de campo (dimensão/métrica/filtro) organizado
 //   por Base e tipo (organizeFieldOptions + FieldPicker — esquema por Base).
 // v1.33 (10/10/2026): filtros do widget oferecem "Tem tarefa" (estado + janela
@@ -366,7 +369,7 @@ import {
 } from "@/components/dashboards/widget-builder-rows";
 import type { FilterValueSource } from "@/components/filters/filter-value-picker";
 import { ComparisonSection } from "@/components/dashboards/widget-builder-comparison";
-import { GoalsSection } from "@/components/dashboards/widget-builder-goals";
+import { BusinessDayFields } from "@/components/dashboards/widget-builder-goals";
 import { CardModeSection } from "@/components/dashboards/card-mode-section";
 import { cleanMonthKeys } from "@/lib/indicators/model";
 import type { TreeSettings } from "@/lib/widgets/types";
@@ -811,8 +814,34 @@ function WidgetBuilderInner({
   // Comparação com período anterior (settings.comparison): só nos widgets
   // AGREGADOS (tabela agregada, gráficos e Card) — o modo lista de registros
   // não tem valor agregado p/ comparar.
-  const [comparison, setComparison] = useState<ComparisonSettings>(
-    widget?.settings?.comparison ?? {}
+  // (08/12/2026): a "Linha de meta" antiga (settings.goalLine) foi
+  // absorvida pela comparação com meta — widget com a linha ligada e SEM
+  // comparação abre já convertido (salvar grava comparison base "goal" e
+  // limpa goalLine). Com comparação de período junto, a linha antiga fica
+  // preservada e o bloco de dia útil oferece removê-la.
+  const legacyGoalLine = widget?.settings?.goalLine;
+  const migrateGoalLine = Boolean(
+    legacyGoalLine?.enabled && !widget?.settings?.comparison?.enabled
+  );
+  const [comparison, setComparison] = useState<ComparisonSettings>(() =>
+    migrateGoalLine && legacyGoalLine
+      ? {
+          enabled: true,
+          base: "goal",
+          goalMetric: legacyGoalLine.metric?.trim() || "mrr",
+          goalMode: legacyGoalLine.mode === "pace" ? "pace" : "full",
+          goalScope:
+            legacyGoalLine.scope === "operation" ||
+            legacyGoalLine.scope === "responsible"
+              ? legacyGoalLine.scope
+              : "auto",
+          goalOperationId: legacyGoalLine.operationId ?? null,
+          goalResponsibleId: legacyGoalLine.responsibleId ?? null,
+          goalLine: true,
+          ...(legacyGoalLine.label ? { goalLineLabel: legacyGoalLine.label } : {}),
+          ...(legacyGoalLine.color ? { goalLineColor: legacyGoalLine.color } : {}),
+        }
+      : (widget?.settings?.comparison ?? {})
   );
   // Dia útil e meta (20/07/2026): alinhamento "mesmo dia útil" (gráficos e
   // tabela agregada com dimensão mensal) e linha de meta (gráficos de
@@ -826,7 +855,7 @@ function WidgetBuilderInner({
     PeriodWindowSettings | undefined
   >(widget?.settings?.periodWindow ?? undefined);
   const [goalLine, setGoalLine] = useState<GoalLineSettings>(
-    widget?.settings?.goalLine ?? {}
+    migrateGoalLine ? {} : (widget?.settings?.goalLine ?? {})
   );
   const supportsGoalLine =
     visualType === "barra" ||
@@ -2561,7 +2590,11 @@ function WidgetBuilderInner({
     } else {
       delete settings.periodWindow;
     }
-    if (supportsGoalLine && goalLine.enabled) {
+    if (
+      supportsGoalLine &&
+      goalLine.enabled &&
+      !(settings.comparison && settings.comparison.base === "goal")
+    ) {
       settings.goalLine = goalLine;
     } else {
       delete settings.goalLine;
@@ -4603,6 +4636,7 @@ function WidgetBuilderInner({
               value={comparison}
               onChange={setComparison}
               visualType={visualType}
+              bdAlignOn={supportsBdAlign && (bdAlign.enabled ?? false)}
               metricLabels={metrics.map(
                 (m, i) =>
                   m.label?.trim() ||
@@ -4618,26 +4652,29 @@ function WidgetBuilderInner({
                 !widget?.settings?.mode &&
                 (cardCfg.mode ?? "value") === "formula"
               }
-            />
-          ) : null}
-
-          {/* Dia útil e meta (alinhar meses + linha de meta) */}
-          {supportsBdAlign ? (
-            <GoalsSection
-              bdAlign={bdAlign}
-              onBdAlignChange={setBdAlign}
-              periodWindow={periodWindow}
-              onPeriodWindowChange={setPeriodWindow}
-              goalLine={goalLine}
-              onGoalLineChange={setGoalLine}
-              supportsGoalLine={supportsGoalLine}
-              hasMonthlyDim={dimensions.some(
-                (d) =>
-                  d.transform === "month" ||
-                  d.transform === "month_name" ||
-                  d.transform === "month_year"
-              )}
-            />
+            >
+              {supportsBdAlign ? (
+                <BusinessDayFields
+                  bdAlign={bdAlign}
+                  onBdAlignChange={setBdAlign}
+                  periodWindow={periodWindow}
+                  onPeriodWindowChange={setPeriodWindow}
+                  legacyGoalLine={
+                    supportsGoalLine &&
+                    !(comparison.enabled && comparison.base === "goal")
+                      ? goalLine
+                      : null
+                  }
+                  onRemoveLegacyGoalLine={() => setGoalLine({})}
+                  hasMonthlyDim={dimensions.some(
+                    (d) =>
+                      d.transform === "month" ||
+                      d.transform === "month_name" ||
+                      d.transform === "month_year"
+                  )}
+                />
+              ) : null}
+            </ComparisonSection>
           ) : null}
 
           {/* v1.32: Base do Dashboard — o que a grade mostra e como a linha

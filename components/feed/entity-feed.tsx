@@ -107,7 +107,7 @@ export function EntityFeed({
 
   // Event bus: tarefa/comentário deste alvo mudou em outra superfície.
   useDataChanged((d) => {
-    if (d.kind === "record") return;
+    if (d.kind === "record" || d.kind === "goal") return;
     if (targetMatches(target, d)) reload();
   });
 

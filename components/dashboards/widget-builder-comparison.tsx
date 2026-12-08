@@ -1,5 +1,10 @@
 "use client";
-// Versão: 1.2 | Data: 08/12/2026
+// Versão: 1.3 | Data: 08/12/2026
+// v1.3 (08/12/2026): seção virou "Comparação e meta" — interruptor no
+//   cabeçalho (sai o checkbox "Comparar com um período de comparação"), a
+//   meta é DESENHADA em Barra/Linha (linha tracejada; absorveu a antiga
+//   "Linha de meta") e o bloco "Meses e dia útil" (janela + alinhamento) vive
+//   dentro desta seção (children).
 // v1.2 (08/12/2026): base "Meta" (Comparar com meta) — escolhe a métrica de
 //   meta (cria na hora), a métrica do widget comparada, meta cheia × ritmo do
 //   dia útil, o escopo fixo e abre a grade de cadastro mês a mês (Total / por
@@ -14,6 +19,7 @@
 // vive no mesmo objeto p/ a edição ficar num lugar só. Arquivo próprio para
 // não inflar o widget-builder.
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { CalendarRange, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -22,6 +28,14 @@ import { Input } from "@/components/ui/input";
 import { useGoalMetrics } from "@/components/goal-metrics-context";
 import { notifyActionError } from "@/lib/feedback/notify";
 import type { GoalMetricDef } from "@/lib/metas/metrics";
+import {
+  INDICATOR_DIRECTION_LABELS,
+  INDICATOR_ROLLUP_LABELS,
+  INDICATOR_UNIT_LABELS,
+  type IndicatorDirection,
+  type IndicatorRollup,
+  type IndicatorUnit,
+} from "@/lib/indicators/model";
 import {
   createGoalMetricQuick,
   loadGoalScopeOptions,
@@ -55,6 +69,8 @@ export function ComparisonSection({
   visualType,
   excludeWindowBases,
   metricLabels,
+  bdAlignOn,
+  children,
 }: {
   value: ComparisonSettings;
   onChange: (v: ComparisonSettings) => void;
@@ -63,6 +79,10 @@ export function ComparisonSection({
   metricLabels?: string[];
   /** Card de fórmula: escalar único não comporta média/mediana por bucket. */
   excludeWindowBases?: boolean;
+  /** "Alinhar meses pelo mesmo dia útil" ligado (anula as bases de período). */
+  bdAlignOn?: boolean;
+  /** Bloco "Meses e dia útil" (independente do interruptor). */
+  children?: React.ReactNode;
 }) {
   const patch = (p: Partial<ComparisonSettings>) => onChange({ ...value, ...p });
   const bases = excludeWindowBases
@@ -92,16 +112,20 @@ export function ComparisonSection({
   return (
     <BuilderSection
       value="comparacao"
-      title="Comparação"
+      title="Comparação e meta"
       badge={value.enabled ? COMPARISON_BASE_LABELS[base] : null}
+      toggle={{
+        checked: value.enabled ?? false,
+        onChange: (v) => patch({ enabled: v }),
+        label: value.enabled ? "Desligar a comparação" : "Ligar a comparação",
+      }}
     >
-      <label className="flex items-center gap-2 text-sm">
-        <Checkbox
-          checked={value.enabled ?? false}
-          onCheckedChange={(v) => patch({ enabled: v === true })}
-        />
-        Comparar com um período de comparação
-      </label>
+      {!value.enabled ? (
+        <p className="text-muted-foreground text-xs">
+          Ligue no interruptor acima para comparar com um período anterior ou
+          com a meta cadastrada.
+        </p>
+      ) : null}
       {value.enabled ? (
         <>
           {isGoal ? null : (
@@ -110,6 +134,13 @@ export function ComparisonSection({
               período&quot; não há base de comparação e ela fica indisponível.
             </p>
           )}
+          {bdAlignOn && !isGoal ? (
+            <p className="text-destructive text-xs">
+              Com &quot;Alinhar meses pelo mesmo dia útil&quot; ligado, a
+              comparação com período é ignorada (o próprio gráfico já compara
+              os meses). A comparação com meta continua valendo.
+            </p>
+          ) : null}
           <div className="flex flex-col gap-1.5">
             <Label>Comparar com</Label>
             <Select
@@ -133,6 +164,7 @@ export function ComparisonSection({
               value={value}
               patch={patch}
               metricLabels={metricLabels ?? []}
+              drawsLine={isBarLine}
             />
           ) : null}
           {isWindow ? (
@@ -310,6 +342,7 @@ export function ComparisonSection({
           ) : null}
         </>
       ) : null}
+      {children}
     </BuilderSection>
   );
 }
@@ -323,10 +356,13 @@ function GoalComparisonFields({
   value,
   patch,
   metricLabels,
+  drawsLine,
 }: {
   value: ComparisonSettings;
   patch: (p: Partial<ComparisonSettings>) => void;
   metricLabels: string[];
+  /** Barra/Linha: oferece desenhar a meta como linha tracejada. */
+  drawsLine: boolean;
 }) {
   const registry = useGoalMetrics();
   // Métricas criadas aqui nesta sessão (o registry do layout só atualiza no
@@ -340,7 +376,11 @@ function GoalComparisonFields({
   const known = metrics.find((m) => m.key === metricKey);
   const [creating, setCreating] = useState(false);
   const [newLabel, setNewLabel] = useState("");
-  const [newMoney, setNewMoney] = useState(false);
+  const [newUnit, setNewUnit] = useState<IndicatorUnit>("quantidade");
+  const [newRollup, setNewRollup] = useState<IndicatorRollup>("soma");
+  const [newDirection, setNewDirection] =
+    useState<IndicatorDirection>("maior_melhor");
+  const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [gridOpen, setGridOpen] = useState(false);
   const [scopeOpts, setScopeOpts] = useState<Awaited<
@@ -367,19 +407,26 @@ function GoalComparisonFields({
     if (!label) return;
     setBusy(true);
     try {
-      const res = await createGoalMetricQuick(label, newMoney);
+      const res = await createGoalMetricQuick({
+        label,
+        unit: newUnit,
+        rollup: newRollup,
+        direction: newDirection,
+      });
       if (!res.ok || !res.key) {
-        notifyActionError("Não foi possível criar a métrica", res.message);
+        notifyActionError("Não foi possível criar a meta", res.message);
         return;
       }
       setCreated((c) => [
         ...c,
-        { key: res.key!, label: res.label ?? label, money: newMoney },
+        { key: res.key!, label: res.label ?? label, money: res.money },
       ]);
       patch({ goalMetric: res.key });
       setCreating(false);
       setNewLabel("");
-      setNewMoney(false);
+      // O indicador novo passa a valer para TODO o app (Tabela Livre, Tree,
+      // Configurações → Metas): recarrega o registry do layout.
+      router.refresh();
     } catch {
       notifyActionError("Não foi possível criar a métrica", "Falha de conexão.");
     } finally {
@@ -427,7 +474,7 @@ function GoalComparisonFields({
             {metricKey && !known ? (
               <SelectItem value={metricKey}>{metricKey}</SelectItem>
             ) : null}
-            <SelectItem value={NEW_METRIC}>+ Nova métrica de meta…</SelectItem>
+            <SelectItem value={NEW_METRIC}>+ Nova meta…</SelectItem>
           </SelectContent>
         </Select>
         {creating ? (
@@ -444,13 +491,76 @@ function GoalComparisonFields({
                 }
               }}
             />
-            <label className="flex items-center gap-2 text-xs">
-              <Checkbox
-                checked={newMoney}
-                onCheckedChange={(v) => setNewMoney(v === true)}
-              />
-              Valores em R$
-            </label>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="flex flex-col gap-1">
+                <Label className="text-xs">Unidade</Label>
+                <Select
+                  value={newUnit}
+                  onValueChange={(v) => setNewUnit(v as IndicatorUnit)}
+                >
+                  <SelectTrigger className="h-8">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(INDICATOR_UNIT_LABELS) as IndicatorUnit[]).map(
+                      (u) => (
+                        <SelectItem key={u} value={u}>
+                          {INDICATOR_UNIT_LABELS[u]}
+                        </SelectItem>
+                      )
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label className="text-xs">Vários meses</Label>
+                <Select
+                  value={newRollup}
+                  onValueChange={(v) => setNewRollup(v as IndicatorRollup)}
+                >
+                  <SelectTrigger className="h-8">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(
+                      Object.keys(INDICATOR_ROLLUP_LABELS) as IndicatorRollup[]
+                    ).map((r) => (
+                      <SelectItem key={r} value={r}>
+                        {INDICATOR_ROLLUP_LABELS[r]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label className="text-xs">Sentido</Label>
+                <Select
+                  value={newDirection}
+                  onValueChange={(v) =>
+                    setNewDirection(v as IndicatorDirection)
+                  }
+                >
+                  <SelectTrigger className="h-8">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(
+                      Object.keys(
+                        INDICATOR_DIRECTION_LABELS
+                      ) as IndicatorDirection[]
+                    ).map((d) => (
+                      <SelectItem key={d} value={d}>
+                        {INDICATOR_DIRECTION_LABELS[d]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <p className="text-muted-foreground text-xs">
+              Vira um indicador: aparece também em Configurações → Metas, nas
+              colunas de meta da Tabela Livre e nos nós da Tree.
+            </p>
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
@@ -496,6 +606,44 @@ function GoalComparisonFields({
           </p>
         </HelpHint>
       </p>
+
+      {drawsLine ? (
+        <>
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={value.goalLine !== false}
+              onCheckedChange={(v) => patch({ goalLine: v === true })}
+            />
+            Desenhar a meta como linha no gráfico
+          </label>
+          {value.goalLine !== false ? (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="flex flex-col gap-1.5">
+                <Label>Rótulo da linha</Label>
+                <Input
+                  value={value.goalLineLabel ?? ""}
+                  placeholder="Meta"
+                  onChange={(e) =>
+                    patch({ goalLineLabel: e.target.value || undefined })
+                  }
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label>Cor (opcional)</Label>
+                <Input
+                  value={value.goalLineColor ?? ""}
+                  placeholder="#94a3b8"
+                  onChange={(e) =>
+                    patch({
+                      goalLineColor: e.target.value.trim() || undefined,
+                    })
+                  }
+                />
+              </div>
+            </div>
+          ) : null}
+        </>
+      ) : null}
 
       {metricLabels.length > 1 ? (
         <div className="flex flex-col gap-1.5">
