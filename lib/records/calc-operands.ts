@@ -1,4 +1,5 @@
-// Versão: 1.0 | Data: 19/07/2026
+// Versão: 1.1 | Data: 08/12/2026
+// v1.1 (08/12/2026): anota a BASE de cada operando custom (annotateOperandBases).
 // Catálogo ÚNICO de operandos dos campos calculados POR-REGISTRO ('calculado'):
 // os DOIS editores (página /campos — fields-manager — e o FieldForm inline do
 // widget-builder) e a validação do servidor (campos/actions.ts) montam a lista
@@ -29,6 +30,7 @@ import {
   type CustomCondField,
 } from "./cond-operands";
 import { transitiveFormulaDependents } from "./formula-deps";
+import { annotateOperandBases } from "./operand-bases";
 
 const CORE_NUMERIC = CORE_FIELDS.filter((f) => f.isNumeric);
 
@@ -72,6 +74,8 @@ export interface CalcOperandDef {
   label: string;
   data_type: DataType;
   formula?: Formula | null;
+  // record_types do campo — anota a Base do operando (operand-bases).
+  applies_to?: string[] | null;
   // Linhas core (0086) chegam junto nos loaders — filtradas na entrada do
   // catálogo (as colunas núcleo já entram por CORE_FIELDS, nunca como custom:).
   source_system?: string | null;
@@ -107,7 +111,7 @@ export function perRecordCalcOperands(
     .filter((f) => COND_DATA_TYPES.includes(f.data_type))
     .map((f) => ({ field_key: f.field_key, label: f.label }));
 
-  const numericRefs: OperandRef[] = [
+  const numericRefsRaw: OperandRef[] = [
     ...CORE_NUMERIC.map((f) => ({
       ref: f.field,
       label: f.label,
@@ -121,10 +125,15 @@ export function perRecordCalcOperands(
     ...allDateOperands(customDateFields, sources),
     ...matchNumericOperands(customNumeric, sources),
   ];
-  const allRefs: OperandRef[] = [
-    ...numericRefs,
-    ...allCondOperands(customCondFields, sources),
-  ];
+  // Base de cada campo custom (08/12/2026): rótulo repetido entre Bases
+  // resolve pela Base, nunca "Coluna ambígua" (lib/records/operand-bases.ts).
+  const appliesTo = new Map(fields.map((f) => [f.field_key, f.applies_to]));
+  const numericRefs = annotateOperandBases(numericRefsRaw, appliesTo, sources);
+  const allRefs: OperandRef[] = annotateOperandBases(
+    [...numericRefs, ...allCondOperands(customCondFields, sources)],
+    appliesTo,
+    sources
+  );
 
   const excludeKeys = editingKey
     ? transitiveFormulaDependents(editingKey, fields)

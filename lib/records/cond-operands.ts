@@ -14,6 +14,8 @@ import type { DataType } from "./types";
 export interface CustomCondField {
   field_key: string;
   label: string;
+  // record_types do campo — só p/ anotar a Base do operando (operand-bases).
+  applies_to?: string[] | null;
 }
 
 // Tipos de campo personalizados aceitos como operando condicional.

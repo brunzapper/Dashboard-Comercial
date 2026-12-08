@@ -8,6 +8,7 @@
 // campos personalizados `data`, e datas do registro CASADO (match:<fonte>:<ref>).
 import { CORE_FIELDS } from "@/lib/widgets/fields";
 import { BUILTIN_SOURCES, type SourceDef } from "@/lib/sources";
+import type { OperandBase } from "./operand-bases";
 
 export interface OperandRef {
   ref: string;
@@ -25,6 +26,11 @@ export interface OperandRef {
   // "Data atual" em fórmula agregada, ref que criaria ciclo). A validação
   // (validateFormulaForContext / servidor) segue sendo a trava real.
   disabledReason?: string;
+  // BASE única do campo (custom de uma só Base raiz) — anotada pelos catálogos
+  // únicos (annotateOperandBases, lib/records/operand-bases.ts). Habilita a
+  // forma qualificada `[Base · Rótulo]` e o desempate de rótulo repetido entre
+  // Bases no tokenizador. Nunca altera `label`.
+  base?: OperandBase;
 }
 
 // Alias histórico: RefOption (nascido no FormulaBuilder antigo) e OperandRef
@@ -36,6 +42,8 @@ export type RefOption = OperandRef;
 export interface CustomDateField {
   field_key: string;
   label: string;
+  // record_types do campo — só p/ anotar a Base do operando (operand-bases).
+  applies_to?: string[] | null;
 }
 
 // Colunas de data do núcleo (closed_at, opened_at, source_created_at).

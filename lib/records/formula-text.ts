@@ -1,4 +1,10 @@
-// Versão: 1.0 | Data: 13/07/2026
+// Versão: 1.1 | Data: 08/12/2026
+// v1.1 (08/12/2026): rótulo REPETIDO entre Bases nunca mais é "Coluna ambígua".
+//   A forma qualificada `[Leads · Aceito por vendas?]` (a mesma que a lista de
+//   campos exibe) escolhe a Base; o rótulo puro repetido entre Bases resolve
+//   pelas Bases do contexto (`opts.preferBases`) e, sem contexto, pela ordem
+//   do catálogo. Só segue erro o rótulo repetido DENTRO da mesma Base (ou
+//   entre campos sem Base). Ver lib/records/operand-bases.ts.
 // Fórmulas por TEXTO estilo Google Sheets (pt-BR) para campos calculados:
 //   SE(E([Valor] > 10; [Etapa] = "Ganho"); [Valor] * 2; 0)
 // Este módulo converte texto ⇄ tokens (lib/records/formulas.ts):
@@ -13,6 +19,11 @@
 // Operadores: + − × ÷ * / , comparações = <> != < > <= >=.
 // Puro (sem IO): usável no cliente (validação ao vivo) e no servidor (submit).
 import type { OperandRef } from "./date-operands";
+import {
+  BASE_QUALIFIER_SEP,
+  baseMatchesQualifier,
+  qualifiedOperandLabel,
+} from "./operand-bases";
 import {
   type Formula,
   type FormulaCmpOp,
@@ -122,23 +133,104 @@ export function suggestSimilarLabels(
     .map((x) => x.label);
 }
 
+export interface TokenizeOptions {
+  // Bases (source keys) do CONTEXTO — widget, campo em edição — que desempatam
+  // um rótulo puro repetido entre Bases. Ausente = desempate pela ordem do
+  // catálogo.
+  preferBases?: readonly string[] | null;
+}
+
+type Resolution = { ref: string } | { error: string } | null;
+
+/**
+ * Resolve o conteúdo de `[…]` contra o catálogo: ref exata → rótulo único →
+ * forma qualificada `[Base · Rótulo]` (ou `[Rótulo · Base]`) → desempate entre
+ * Bases. null = desconhecida. Exportado para os testes e para quem só precisa
+ * resolver uma referência solta.
+ */
+export function resolveOperandText(
+  inner: string,
+  catalog: readonly OperandRef[],
+  opts?: TokenizeOptions
+): Resolution {
+  const norm = (t: string) => t.trim().toLocaleLowerCase("pt-BR");
+  if (catalog.some((o) => o.ref === inner)) return { ref: inner };
+  const byLabel = (label: string): OperandRef[] => {
+    const k = norm(label);
+    const seen = new Set<string>();
+    const out: OperandRef[] = [];
+    for (const o of catalog) {
+      if (norm(o.label) !== k || seen.has(o.ref)) continue;
+      seen.add(o.ref);
+      out.push(o);
+    }
+    return out;
+  };
+
+  const pick = (cands: OperandRef[], typed: string): Resolution => {
+    if (cands.length === 1) return { ref: cands[0].ref };
+    const prefer = new Set(opts?.preferBases ?? []);
+    const inContext = cands.filter((c) => c.base && prefer.has(c.base.key));
+    if (inContext.length === 1) return { ref: inContext[0].ref };
+    // Rótulo repetido ENTRE Bases (cada candidato numa Base diferente): o
+    // contexto não decidiu → a ordem do catálogo decide (determinístico).
+    const baseKeys = cands.map((c) => c.base?.key);
+    const distinctBases =
+      baseKeys.every((k) => k != null) && new Set(baseKeys).size === baseKeys.length;
+    if (distinctBases) return { ref: (inContext[0] ?? cands[0]).ref };
+    const hint = cands
+      .map((c) => `[${c.base ? qualifiedOperandLabel(c) : c.ref}]`)
+      .join(", ");
+    return {
+      error: `Coluna ambígua: [${typed}] corresponde a mais de um campo. Escolha um: ${hint}.`,
+    };
+  };
+
+  const direct = byLabel(inner);
+  if (direct.length > 0) return pick(direct, inner);
+
+  // Forma qualificada: "Base · Rótulo" (a da lista) ou "Rótulo · Base". O
+  // rótulo pode conter " · ", então tenta todas as quebras.
+  const parts = inner.split(BASE_QUALIFIER_SEP);
+  for (let i = 1; i < parts.length; i++) {
+    const head = parts.slice(0, i).join(BASE_QUALIFIER_SEP);
+    const tail = parts.slice(i).join(BASE_QUALIFIER_SEP);
+    for (const [qualifier, label] of [
+      [head, tail],
+      [tail, head],
+    ] as const) {
+      const hits = byLabel(label).filter(
+        (c) => c.base && baseMatchesQualifier(c.base, qualifier)
+      );
+      if (hits.length > 0) return pick(hits, inner);
+    }
+  }
+  return null;
+}
+
+/** Texto de `[…]` que o editor insere/serializa para um operando: a forma
+ *  qualificada quando o campo tem Base (é o que a lista mostra e resolve em
+ *  QUALQUER catálogo); senão o rótulo, ou a ref crua se o rótulo se repete. */
+export function operandInsertText(
+  o: OperandRef,
+  catalog: readonly OperandRef[]
+): string {
+  if (o.base) {
+    const q = qualifiedOperandLabel(o);
+    const r = resolveOperandText(q, catalog);
+    if (r && "ref" in r && r.ref === o.ref) return q;
+  }
+  const r = resolveOperandText(o.label, catalog);
+  return r && "ref" in r && r.ref === o.ref ? o.label : o.ref;
+}
+
 export function tokenizeFormulaText(
   text: string,
-  catalog: OperandRef[]
+  catalog: OperandRef[],
+  opts?: TokenizeOptions
 ): TokenizeResult {
   const src = text ?? "";
   if (!src.trim()) return { ok: false, error: "A fórmula está vazia." };
-
-  // Índices de resolução: ref exata e rótulo (case-insensitive, sem espaços nas
-  // pontas). Um rótulo pode apontar p/ mais de uma ref → ambíguo.
-  const byRef = new Set(catalog.map((o) => o.ref));
-  const byLabel = new Map<string, Set<string>>();
-  for (const o of catalog) {
-    const key = o.label.trim().toLocaleLowerCase("pt-BR");
-    const set = byLabel.get(key) ?? new Set<string>();
-    set.add(o.ref);
-    byLabel.set(key, set);
-  }
 
   const tokens: FormulaToken[] = [];
   let i = 0;
@@ -162,19 +254,11 @@ export function tokenizeFormulaText(
       if (end < 0) return fail("Faltou fechar ']' na referência de coluna");
       const inner = src.slice(i + 1, end).trim();
       if (!inner) return fail("Referência de coluna vazia: []");
-      let ref: string | null = null;
-      if (byRef.has(inner)) {
-        ref = inner;
-      } else {
-        const matches = byLabel.get(inner.toLocaleLowerCase("pt-BR"));
-        if (matches && matches.size === 1) ref = [...matches][0];
-        else if (matches && matches.size > 1) {
-          return {
-            ok: false,
-            error: `Coluna ambígua: [${inner}] corresponde a mais de um campo (${[...matches].join(", ")}). Use a referência entre colchetes, ex.: [${[...matches][0]}].`,
-          };
-        }
+      const resolved = resolveOperandText(inner, catalog, opts);
+      if (resolved && "error" in resolved) {
+        return { ok: false, error: resolved.error };
       }
+      const ref = resolved ? resolved.ref : null;
       if (!ref) {
         // U9 (auditoria 28/11/2026): o erro lista até 3 nomes parecidos.
         const near = suggestSimilarLabels(inner, catalog);

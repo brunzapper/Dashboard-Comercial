@@ -34,6 +34,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type { RefOption } from "@/lib/records/date-operands";
+import { operandInsertText } from "@/lib/records/formula-text";
 import {
   bracketRangeAt,
   funcWordAt,
@@ -111,16 +112,6 @@ export function FormulaTextView({
         ? funcSuggestions.length
         : 0;
 
-  // Rótulos duplicados (dois campos com o mesmo nome) inserem a ref bruta para
-  // não ficarem ambíguos no tokenizador.
-  const labelCount = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const r of refs) {
-      const k = r.label.trim().toLocaleLowerCase("pt-BR");
-      m.set(k, (m.get(k) ?? 0) + 1);
-    }
-    return m;
-  }, [refs]);
 
   function syncCursor() {
     setCursor(taRef.current?.selectionStart ?? 0);
@@ -147,9 +138,9 @@ export function FormulaTextView({
 
   function insertField(r: RefOption) {
     if (!frag || r.disabledReason) return;
-    const dup =
-      (labelCount.get(r.label.trim().toLocaleLowerCase("pt-BR")) ?? 0) > 1;
-    applyEdit(frag.start, frag.end, `[${dup ? r.ref : r.label}]`);
+    // Campo de UMA Base entra qualificado `[Leads · Rótulo]`; rótulo repetido
+    // sem Base entra como ref crua (operandInsertText — dono único).
+    applyEdit(frag.start, frag.end, `[${operandInsertText(r, refs)}]`);
   }
 
   function insertFunc(spec: FormulaFuncSpec) {
