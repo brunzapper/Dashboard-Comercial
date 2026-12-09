@@ -11,6 +11,7 @@ import "server-only";
 
 import type { createClient } from "@/lib/supabase/server";
 import { loadSources } from "@/lib/config/sources";
+import { loadCorrespondences, type Correspondence } from "@/lib/correspondences";
 import { loadGoalMetrics } from "@/lib/config/goal-metrics";
 import type { GoalMetricDef } from "@/lib/metas/metrics";
 import { loadManualAxes, loadManualSeries } from "@/lib/manual-base/load";
@@ -98,7 +99,9 @@ export function aggOperandCatalog(
   sources: Sources,
   goalMetrics: GoalMetricDef[],
   manualSeries: ManualSeries[],
-  manualAxes: ManualAxisCatalog
+  manualAxes: ManualAxisCatalog,
+  // Campos unificados (↔) — o construtor os oferta; sem eles o save recusa.
+  correspondences: Correspondence[] = []
 ): OperandRef[] {
   return buildAggOperandCatalog(
     defsAggCatalogInput(
@@ -107,7 +110,8 @@ export function aggOperandCatalog(
       goalMetrics,
       manualSeries,
       manualAxes,
-      forbidden
+      forbidden,
+      correspondences
     )
   );
 }
@@ -224,13 +228,14 @@ export async function resolveAndValidateFormula(
   fieldKey?: string
 ): Promise<{ ok: true; formula: Formula } | { ok: false; message: string }> {
   const isAgg = f.dataType === "calculado_agg";
-  const [rows, sources, goalMetrics, manualSeries, manualAxes] =
+  const [rows, sources, goalMetrics, manualSeries, manualAxes, correspondences] =
     await Promise.all([
       loadDefRows(supabase),
       loadSources(supabase),
       loadGoalMetrics(supabase),
       loadManualSeries(supabase),
       loadManualAxes(supabase),
+      isAgg ? loadCorrespondences(supabase) : Promise.resolve([]),
     ]);
   const forbidden = forbiddenOperandKeys(rows, fieldKey);
   // Catálogo do CONTEXTO (agregado ou por-registro) — builder único
@@ -242,7 +247,8 @@ export async function resolveAndValidateFormula(
         sources,
         goalMetrics,
         manualSeries,
-        manualAxes
+        manualAxes,
+        correspondences
       )
     : serverOperandCatalog(rows, forbidden, sources);
   let formula = f.formula;
