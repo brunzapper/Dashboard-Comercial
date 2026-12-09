@@ -122,7 +122,7 @@ function scopeWarnings(formula: Formula, ctx: FormulaContext): string[] {
     }
     if (conds === null) {
       warnings.push(
-        `"${labelOf(ref)}": o filtro dessa sub-base não é expressável dentro da fórmula — o operando ficará ausente ("—"). Ajuste o filtro da sub-base (=, ≠, >, ≥, <, ≤, "está em", vazio/não vazio, sem grupo "OU") ou use a base pai.`
+        `"${labelOf(ref)}": o filtro dessa sub-base não é expressável dentro da fórmula — o operando ficará ausente ("—"). Ajuste o filtro da sub-base (=, ≠, >, ≥, <, ≤, "está em", vazio/não vazio — inclusive dentro de grupos "OU") ou use a base pai.`
       );
     }
   }

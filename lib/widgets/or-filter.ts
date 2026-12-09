@@ -1,4 +1,5 @@
-// Versão: 1.0 | Data: 08/12/2026
+// Versão: 1.1 | Data: 08/12/2026
+// v1.1 (08/12/2026): operando com escopo de sub expressa o grupo (condição `or`).
 // GRUPO "OU" num filtro (0158). Um WidgetFilter com `field: "@or"` e
 // `op: "or"` carrega em `value` uma lista de ALTERNATIVAS (WidgetFilter[]) —
 // o registro passa quando casa PELO MENOS UMA delas. Os demais filtros da lista
@@ -12,8 +13,8 @@
 //     monta `(alt1 or alt2 ...)`;
 //   - modo lista/Registros (PostgREST) — `postgrestOrFilter` em record-list.ts;
 //   - avaliação LOCAL (automações, contagem de conectados) — fieldFilterMatches;
-//   - operando com escopo de sub (`agg:…@sub`) — não expressável: degrada para
-//     "—" (sourceScopeConds devolve null), como a sub com `ilike`.
+//   - operando com escopo de sub (`agg:…@sub`) — vira UMA condição `or`
+//     (sourceScopeConds, 08/12/2026) que volta ao RPC como o mesmo `@or`.
 // Este módulo é PURO e client-safe (o editor é client).
 import type { WidgetFilter } from "./types";
 

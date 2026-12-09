@@ -1,4 +1,5 @@
 <!-- Versão: 4.1 | Data: 08/12/2026 -->
+<!-- v4.2 (08/12/2026): §4.8 — operando com escopo de sub com grupo OU deixa de degradar (condição `or`). -->
 <!-- v4.1 (08/12/2026): §4.8 — grupo OU no recorte da sub-base (0158). -->
 <!-- v4.0 (08/12/2026): §4.1 — rótulo de campo repetido entre Bases resolve pela Base (forma `[Base · Rótulo]`); invariante 49. -->
 <!-- v3.9 (08/12/2026): §4.1 — comparação com meta INTEGRADA ao catálogo de indicadores (rollup/direção) e grade única em 4 superfícies + evento "goal". -->
@@ -2174,9 +2175,13 @@ Reunião* e a sub Leads/Clientes Lite → *Data da mudança de etapa*.
   Registros (`postgrestOrFilter` → `.or()`), avaliação local
   (`fieldFilterMatches` — automações, contagem de conectados) e
   `sourceFilters` (targeting só no TOPO do grupo; `stripFilterTargets` limpa as
-  alternativas). Operando com escopo da sub (`agg:…@sub`) NÃO o expressa:
-  `sourceScopeConds` devolve null e o operando fica "—" (como sub com
-  `ilike`). O grupo é do recorte de sub-base; filtros de widget seguem em E.
+  alternativas). Operando com escopo da sub (`agg:…@sub`) o expressa desde
+  08/12/2026 como UMA condição `AggCondition {ref:"@or", op:"or", any}`:
+  a chave `aggif:` serializa as alternativas (`condTriple`), `condFilters` a
+  devolve ao RPC como o MESMO `@or` (0158 — RPCs intocados),
+  `recordMatchesConds` avalia "qualquer alternativa" localmente e o
+  detalhamento da Remuneração (`listCondFilters`) idem. Só alternativa não
+  expressável (`ilike`) ainda derruba o operando para "—". O grupo é do recorte de sub-base; filtros de widget seguem em E.
 - **Mapa de unificados SEMPRE por perna (v1.6):** TODA consulta (`runWidget`,
   `runCalculatedWidget` — calc/calculadora/nota/card/`{=…}` — e as pernas por
   métrica) monta `p_correspondences` com `correspondenceMapForSources(corrs,

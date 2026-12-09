@@ -141,6 +141,7 @@ import {
   isMoneyOperandField,
   lowerGoalOperands,
   parseCondBasisKey,
+  leafConds,
   recordMatchesConds,
   resolveCalcMetric,
   siblingScopedBasisKeys,
@@ -1515,7 +1516,7 @@ async function runWidgetByPeriod(
   const condFkRefs = new Set<string>();
   for (const key of calcBasisKeys) {
     const cond = parseCondBasisKey(key);
-    for (const c of cond?.conds ?? []) {
+    for (const c of leafConds(cond?.conds ?? [])) {
       if (c.ref === "responsible_id" || c.ref === "operation_id")
         condFkRefs.add(c.ref);
     }

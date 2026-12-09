@@ -172,8 +172,10 @@ describe("avaliação local (automações / contagem de conectados)", () => {
 });
 
 describe("operando com escopo de sub (agg:…@sub)", () => {
-  it("grupo OU não é expressável ⇒ null (operando '—')", () => {
-    expect(sourceScopeConds(SUB.key, CATALOG)).toBeNull();
+  it("grupo OU vira UMA condição `or` (não degrada mais para '—')", () => {
+    const conds = sourceScopeConds(SUB.key, CATALOG);
+    expect(conds).not.toBeNull();
+    expect(conds!.some((c) => c.op === "or" && (c.any?.length ?? 0) > 0)).toBe(true);
   });
 });
 

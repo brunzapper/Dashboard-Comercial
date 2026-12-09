@@ -140,6 +140,7 @@ import {
   type CompEntryRow,
   type CompPlanRow,
 } from "./engine";
+import { makeOrFilter } from "@/lib/widgets/or-filter";
 import {
   apuracaoRef,
   explicitMemberIds,
@@ -627,6 +628,10 @@ function listCondFilters(conds: AggCondition[]): WidgetFilter[] {
   };
   const out: WidgetFilter[] = [];
   for (const c of conds) {
+    if (c.op === "or") {
+      out.push(makeOrFilter(listCondFilters(c.any ?? [])));
+      continue;
+    }
     if (c.op === "is_null" || c.op === "not_null") {
       out.push({ field: c.ref, op: c.op });
       continue;

@@ -448,8 +448,21 @@ export interface AggCondition {
   // valor). O PARSER de SOMASE/CONT.SE segue emitindo só FormulaCmpOp — os
   // estendidos são produzidos exclusivamente pelo abaixamento de operandos
   // com escopo de fonte (lowerSourceScopedOperands, predicado da sub-fonte).
-  op: FormulaCmpOp | "in" | "is_null" | "not_null";
+  // `or` (08/12/2026): grupo "OU" do filtro de uma sub-base (0158) — ref
+  // "@or", alternativas em `any` (um nível só); casa quando QUALQUER uma casa.
+  op: FormulaCmpOp | "in" | "is_null" | "not_null" | "or";
   value?: number | string | boolean | (number | string | boolean)[] | null;
+  any?: AggCondition[];
+}
+
+type CondTriple = [string, AggCondition["op"], unknown];
+
+/** Tripla serializável de uma condição (o grupo OU leva as alternativas no
+ *  lugar do valor). Usada pela chave de basis e pelo agrupamento de recortes. */
+export function condTriple(c: AggCondition): CondTriple {
+  return c.op === "or"
+    ? [c.ref, "or", (c.any ?? []).map(condTriple)]
+    : [c.ref, c.op, c.value ?? null];
 }
 
 export interface CondAggSpec {
@@ -487,7 +500,7 @@ export function formulaUsesCondAgg(formula: Formula | null | undefined): boolean
  * O 4º elemento (scope) SÓ entra quando presente — chaves de specs sem escopo
  * (SOMASE/CONT.SE e escopos antigos eq-only) seguem byte-idênticas. */
 export function condAggKey(spec: CondAggSpec): string {
-  const triples = spec.conds.map((c) => [c.ref, c.op, c.value ?? null]);
+  const triples = spec.conds.map(condTriple);
   return (
     "aggif:" +
     JSON.stringify(
