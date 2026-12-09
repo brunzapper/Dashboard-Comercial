@@ -1,5 +1,6 @@
-<!-- Versão: 3.10 | Data: 08/12/2026 -->
-<!-- v3.10 (08/12/2026): §4.8 — grupo OU no recorte da sub-base (0158). -->
+<!-- Versão: 4.1 | Data: 08/12/2026 -->
+<!-- v4.1 (08/12/2026): §4.8 — grupo OU no recorte da sub-base (0158). -->
+<!-- v4.0 (08/12/2026): §4.1 — rótulo de campo repetido entre Bases resolve pela Base (forma `[Base · Rótulo]`); invariante 49. -->
 <!-- v3.9 (08/12/2026): §4.1 — comparação com meta INTEGRADA ao catálogo de indicadores (rollup/direção) e grade única em 4 superfícies + evento "goal". -->
 <!-- v3.8 (08/12/2026): §4.1 — base de comparação "goal" (Comparar com meta) + grade de metas mês a mês no construtor. -->
 <!-- v3.7 (19/11/2026): §4.29 — tabela de registros usa rótulo e opções da Base (edição inline da Fase do negócio). -->
@@ -1919,6 +1920,18 @@ RLS ligado com **zero políticas de escrita** — escrita só via service role.
     ref|label|group verificada por script na migração. NÃO monte o catálogo
     agregado chamando as quatro funções de calc-metrics na mão — derive o input
     e chame o builder.
+    - **Rótulo repetido entre Bases** (08/12/2026): os catálogos únicos
+      (`buildAggOperandCatalog`, `perRecordCalcOperands`) anotam
+      `OperandRef.base` pelo `applies_to` do campo custom de UMA Base raiz
+      (`annotateOperandBases`, `lib/records/operand-bases.ts`; o rótulo segue
+      LIMPO e load-bearing). O tokenizador (`resolveOperandText`) aceita a
+      forma qualificada `[Base · Rótulo]`/`[Rótulo · Base]` — a mesma que a
+      lista exibe — e o rótulo PURO repetido entre Bases desempata por
+      `TokenizeOptions.preferBases` (Bases do widget no construtor, "Aplica-se
+      a" no save de campo) e, sem contexto, pela ordem do catálogo: fórmula
+      gravada antes de a 2ª Base ganhar o mesmo rótulo segue resolvendo. Só
+      repetição DENTRO da mesma Base (ou sem Base) segue erro. O editor insere
+      e serializa por `operandInsertText` (dono único). RPCs intocadas.
     - **Casados no lado defs** (20/07/2026): `defsAggCatalogInput` inclui os
       campos do registro CASADO (`match:<fonte>:<ref>`) em `numeric`/
       `countable`, derivados do `buildMatchFields` exportado
@@ -8229,6 +8242,13 @@ principalmente — para mantenedores humanos.
     O esquema mora em `source_fields`, não em `field_definitions`: o campo
     continua da ORG (refs `custom:<key>` estáveis, RPCs intocadas) e a Base
     declara quais usa.
+49. **Rótulo de campo repetido entre Bases nunca é "Coluna ambígua"
+    (08/12/2026, §4.1).** A Base do operando é metadado (`OperandRef.base`,
+    anotado SÓ por `annotateOperandBases` dentro dos catálogos únicos) — nunca
+    embuta a Base no `label`. O texto inserido pelo editor sai de
+    `operandInsertText`; a resolução de `[…]` é SÓ `resolveOperandText`
+    (dentro de `tokenizeFormulaText`). Não reintroduza erro de ambiguidade
+    para candidatos de Bases distintas.
 
 ## 6. Convenções do projeto
 

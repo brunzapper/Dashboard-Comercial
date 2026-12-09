@@ -3021,6 +3021,7 @@ function WidgetBuilderInner({
                     catalog={calcRefs}
                     chips={fieldSourceChips}
                     sources={catalog}
+                    preferBases={sources}
                     initial={
                       calcRecipeFormula ?? widget?.settings?.formula ?? null
                     }
@@ -3107,6 +3108,7 @@ function WidgetBuilderInner({
                     catalog={calcRefs}
                     chips={fieldSourceChips}
                     sources={catalog}
+                    preferBases={sources}
                     initial={v.formula ?? null}
                     onChange={(f) => updateVariable(i, { formula: f })}
                     preview={aggPreview(sources, false, null)}
