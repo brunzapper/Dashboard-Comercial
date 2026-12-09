@@ -13,7 +13,12 @@ import {
   resolveOperandText,
   tokenizeFormulaText,
 } from "./formula-text";
-import { annotateOperandBases, operandCustomKey } from "./operand-bases";
+import {
+  annotateOperandBases,
+  operandCustomKey,
+  parseMatchCustomRef,
+} from "./operand-bases";
+import type { SourceDef } from "@/lib/sources";
 
 const LEAD = "custom:bitrix_uf_crm_6ac42ebeac690";
 const DEAL = "custom:bitrix_uf_crm_1791068693843";
@@ -123,6 +128,48 @@ describe("rótulo repetido entre Bases", () => {
       { ref: "custom:x", label: "X" },
       { ref: "custom:y", label: "X" },
     ])).toBe("custom:x");
+  });
+
+  it("campo do registro CASADO repetido entre Bases resolve pela Base da fonte casada", () => {
+    // SALs (Inbound) é sub-base de Leads: o casado é um lead, então só o
+    // "Aceito por vendas?" de Leads tem valor nele.
+    const sals: SourceDef = {
+      ...BUILTIN_SOURCES.find((s) => s.key === "leads")!,
+      key: "sals",
+      label: "SALs (Inbound)",
+      shortLabel: "SALs (Inbound)",
+      builtin: false,
+      parentKey: "leads",
+    };
+    const sources = [...BUILTIN_SOURCES, sals];
+    const cat = buildAggOperandCatalog(
+      defsAggCatalogInput(defs, sources, [], [], EMPTY_MANUAL_AXIS_CATALOG)
+    );
+    const label = "↪ SALs (Inbound): Aceito por vendas?";
+    expect(cat.filter((o) => o.label === label)).toHaveLength(2);
+    const r = tokenizeFormulaText(`CONT.SE([${label}] = "Sim")`, cat);
+    expect(fieldRefs(r)).toEqual([`match:sals:${LEAD}`]);
+    // Casado de Deals: vence o campo de Deals.
+    const d = tokenizeFormulaText('CONT.SE([↪ Deals do Bitrix: Aceito por vendas?] = "Sim")', cat);
+    expect(fieldRefs(d)).toEqual([`match:deals:${DEAL}`]);
+    // O editor insere o rótulo puro (já diz de onde vem) e ele volta ao mesmo ref.
+    const live = cat.find((o) => o.ref === `match:sals:${LEAD}`)!;
+    expect(operandInsertText(live, cat)).toBe(label);
+    // Por-registro também.
+    const rec = perRecordCalcOperands(defs, sources).allRefs;
+    expect(fieldRefs(tokenizeFormulaText(`[${label}] = "Sim"`, rec))).toEqual([
+      `match:sals:${LEAD}`,
+    ]);
+  });
+
+  it("parseMatchCustomRef reconhece casado (também dentro de agg:)", () => {
+    expect(parseMatchCustomRef("match:sals:custom:a")).toEqual({ source: "sals", key: "a" });
+    expect(parseMatchCustomRef("agg:count:match:sals:custom:a")).toEqual({
+      source: "sals",
+      key: "a",
+    });
+    expect(parseMatchCustomRef("match:sals:value")).toBeNull();
+    expect(parseMatchCustomRef("custom:a")).toBeNull();
   });
 
   it("operandCustomKey só enxerga campo custom (nunca escopado)", () => {

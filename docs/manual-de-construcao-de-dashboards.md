@@ -2762,8 +2762,9 @@ Um único editor de texto estilo planilha, com assistência durante a digitaçã
   (`[Leads · Aceito por vendas?]` × `[Deals · Aceito por vendas?]`). Um
   rótulo puro repetido entre Bases nunca dá erro: vale o campo da Base do
   widget/campo em edição e, sem contexto, o primeiro do catálogo — prefira a
-  forma qualificada. Só segue pedindo escolha o rótulo repetido DENTRO da
-  mesma Base. A referência interna crua também é aceita entre colchetes
+  forma qualificada. Nos campos do registro casado (`[↪ SALs (Inbound):
+  Aceito por vendas?]`) vale o campo da Base da fonte casada. Só segue
+  pedindo escolha o rótulo repetido DENTRO da mesma Base. A referência interna crua também é aceita entre colchetes
   (ex.: `[custom:forecast]`, `[agg:sum:value]`, `[agg:count:*@leads]`).
 - **Números**: `1.5` ou `1,5` (vírgula decimal aceita).
 - **Texto**: `"assim"` ou `'assim'` (aspas duplas escapam duplicando: `""`).

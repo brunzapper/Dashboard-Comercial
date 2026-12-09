@@ -1932,6 +1932,10 @@ RLS ligado com **zero políticas de escrita** — escrita só via service role.
       gravada antes de a 2ª Base ganhar o mesmo rótulo segue resolvendo. Só
       repetição DENTRO da mesma Base (ou sem Base) segue erro. O editor insere
       e serializa por `operandInsertText` (dono único). RPCs intocadas.
+      Vale também para o registro CASADO (`match:<fonte>:custom:<key>`,
+      rótulo `↪ Fonte: Campo`): o operando ganha `matchSourceRoot` (Base raiz
+      da fonte casada — sub-base usa a da pai) e, entre rótulos iguais, vence
+      o campo dessa Base, o único com valor no registro casado.
     - **Casados no lado defs** (20/07/2026): `defsAggCatalogInput` inclui os
       campos do registro CASADO (`match:<fonte>:<ref>`) em `numeric`/
       `countable`, derivados do `buildMatchFields` exportado
