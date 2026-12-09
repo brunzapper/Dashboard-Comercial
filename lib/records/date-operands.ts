@@ -31,6 +31,10 @@ export interface OperandRef {
   // forma qualificada `[Base · Rótulo]` e o desempate de rótulo repetido entre
   // Bases no tokenizador. Nunca altera `label`.
   base?: OperandBase;
+  // Só em operando do registro CASADO (`match:<fonte>:custom:…`): a Base raiz
+  // da fonte casada. Campo cuja `base` é ela é o que tem valor ali — desempata
+  // rótulos `↪ Fonte: Campo` repetidos entre Bases.
+  matchSourceRoot?: string;
 }
 
 // Alias histórico: RefOption (nascido no FormulaBuilder antigo) e OperandRef

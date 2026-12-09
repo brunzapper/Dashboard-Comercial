@@ -169,6 +169,11 @@ export function resolveOperandText(
 
   const pick = (cands: OperandRef[], typed: string): Resolution => {
     if (cands.length === 1) return { ref: cands[0].ref };
+    // Registro casado: só o campo da Base da fonte casada tem valor nele.
+    const live = cands.filter(
+      (c) => c.matchSourceRoot && c.base?.key === c.matchSourceRoot
+    );
+    if (live.length === 1) return { ref: live[0].ref };
     const prefer = new Set(opts?.preferBases ?? []);
     const inContext = cands.filter((c) => c.base && prefer.has(c.base.key));
     if (inContext.length === 1) return { ref: inContext[0].ref };
@@ -215,6 +220,11 @@ export function operandInsertText(
   o: OperandRef,
   catalog: readonly OperandRef[]
 ): string {
+  // Casado: o rótulo "↪ Fonte: Campo" já diz de onde vem — puro quando resolve.
+  if (o.matchSourceRoot) {
+    const bare = resolveOperandText(o.label, catalog);
+    if (bare && "ref" in bare && bare.ref === o.ref) return o.label;
+  }
   if (o.base) {
     const q = qualifiedOperandLabel(o);
     const r = resolveOperandText(q, catalog);
