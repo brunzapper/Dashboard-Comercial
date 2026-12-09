@@ -138,7 +138,7 @@ import {
   type MoneyBreakdown,
 } from "./currency";
 import type { Aggregation, FilterOp, Metric, WidgetFilter } from "./types";
-import { isOrFilter } from "./or-filter";
+import { isOrFilter, makeOrFilter, orAlternatives } from "./or-filter";
 
 // Sentinela de Metric.field para a métrica calculada ad-hoc (fórmula guardada na
 // própria métrica). Nunca é enviado ao RPC.
@@ -207,25 +207,44 @@ export function sourceScopeConds(
     { ref: "record_type", op: "=", value: recordTypeOf(key, sources) },
   ];
   for (const f of sourcePredicate(key, sources)) {
-    // Grupo OU (0158) não cabe numa lista de condições em E — degrada como o
-    // `ilike` (operando "—", nunca um recorte mais largo que a sub).
-    if (isOrFilter(f)) return null;
-    if (f.op === "in") {
-      const list = Array.isArray(f.value) ? f.value.filter(scalarValue) : null;
-      if (!list || list.length === 0) return null;
-      conds.push({ ref: f.field, op: "in", value: list });
+    // Grupo OU (0158, desde 08/12/2026): vira UMA condição `or` com as
+    // alternativas — a consulta auxiliar a devolve ao RPC como o mesmo grupo
+    // `@or` que ele já achata. Alternativa não expressável derruba o operando
+    // inteiro ("—"), nunca um recorte mais largo que a sub.
+    if (isOrFilter(f)) {
+      const alts = orAlternatives(f).map(scopeFilterCond);
+      if (alts.length === 0 || alts.some((a) => a == null)) return null;
+      conds.push({ ref: f.field, op: "or", any: alts as AggCondition[] });
       continue;
     }
-    if (f.op === "is_null" || f.op === "not_null") {
-      conds.push({ ref: f.field, op: f.op });
-      continue;
-    }
-    const op = SCOPE_FILTER_OPS[f.op];
-    const v = f.value;
-    if (!op || !scalarValue(v)) return null;
-    conds.push({ ref: f.field, op, value: v });
+    const c = scopeFilterCond(f);
+    if (!c) return null;
+    conds.push(c);
   }
   return conds;
+}
+
+// Uma condição comum do filtro da sub como AggCondition (null = não
+// expressável: `ilike`/operador desconhecido/valor não escalar).
+function scopeFilterCond(f: WidgetFilter): AggCondition | null {
+  if (f.op === "in") {
+    const list = Array.isArray(f.value) ? f.value.filter(scalarValue) : null;
+    if (!list || list.length === 0) return null;
+    return { ref: f.field, op: "in", value: list };
+  }
+  if (f.op === "is_null" || f.op === "not_null") {
+    return { ref: f.field, op: f.op };
+  }
+  const op = SCOPE_FILTER_OPS[f.op];
+  const v = f.value;
+  if (!op || !scalarValue(v)) return null;
+  return { ref: f.field, op, value: v };
+}
+
+/** Condições "folha" (alternativas dos grupos OU inclusas) — p/ quem só
+ *  precisa saber quais colunas as condições tocam. */
+export function leafConds(conds: AggCondition[]): AggCondition[] {
+  return conds.flatMap((c) => (c.op === "or" ? (c.any ?? []) : [c]));
 }
 
 /**
@@ -643,22 +662,32 @@ export function parseCondBasisKey(
     ) as [
       "sum" | "count",
       string,
-      [
-        string,
-        AggCondition["op"],
-        number | string | boolean | (number | string | boolean)[] | null,
-      ][],
+      [string, AggCondition["op"], unknown][],
       string | undefined, // scope (operando escopado; ausente = SOMASE etc.)
     ];
+    const decode = ([ref, op, value]: [
+      string,
+      AggCondition["op"],
+      unknown,
+    ]): AggCondition =>
+      op === "or"
+        ? {
+            ref,
+            op,
+            any: (Array.isArray(value) ? value : []).map((t) =>
+              decode(t as [string, AggCondition["op"], unknown])
+            ),
+          }
+        : {
+            ref,
+            op,
+            ...(value == null && (op === "is_null" || op === "not_null")
+              ? {}
+              : { value: value as AggCondition["value"] }),
+          };
     return {
       metric: { field, agg },
-      conds: conds.map(([ref, op, value]) => ({
-        ref,
-        op,
-        ...(value == null && (op === "is_null" || op === "not_null")
-          ? {}
-          : { value: value as AggCondition["value"] }),
-      })),
+      conds: conds.map(decode),
       ...(typeof scope === "string" && scope ? { scope } : {}),
     };
   } catch {
@@ -695,6 +724,8 @@ const NUM_OPS: Record<FormulaCmpOp, FilterOp> = {
  * (datas ISO) segue a comparação de texto plain. */
 export function condFilters(conds: AggCondition[]): WidgetFilter[] {
   return conds.map((c): WidgetFilter => {
+    // Grupo OU do filtro da sub: volta ao RPC como o MESMO `@or` (0158).
+    if (c.op === "or") return makeOrFilter(condFilters(c.any ?? []));
     // Ops estendidos (predicado de sub-fonte em operando escopado): passam
     // direto — o RPC já aceita `in` (lista) e `is_null`/`not_null`.
     if (c.op === "in") {
@@ -730,6 +761,9 @@ export function recordMatchesConds(
   conds: AggCondition[]
 ): boolean {
   return conds.every((c) => {
+    if (c.op === "or") {
+      return (c.any ?? []).some((a) => recordMatchesConds(raw, [a]));
+    }
     // Ops estendidos (não existem no SE()): espelho local do RPC —
     // `in` = igualdade textual exata com a lista; null nunca casa.
     if (c.op === "in") {

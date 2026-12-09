@@ -176,8 +176,9 @@ This version has breaking changes — APIs, conventions, and file structure may 
   único `lib/widgets/or-filter.ts`; o RPC 0158 achata as alternativas no MESMO
   laço de filtros (sem `@or` o SQL é byte-idêntico ao da 0153); modo
   lista/Registros por `postgrestOrFilter`, avaliação local por
-  `fieldFilterMatches`; `agg:…@sub` com OU degrada p/ "—"
-  (`sourceScopeConds` null). Consumidor NOVO do predicado da sub trata o
+  `fieldFilterMatches`; `agg:…@sub` com OU vira UMA condição `or`
+  (`AggCondition.any`, chave via `condTriple`, devolvida ao RPC como `@or`
+  por `condFilters`) — só alternativa `ilike` ainda degrada p/ "—". Consumidor NOVO do predicado da sub trata o
   `@or` — nunca o ignore em silêncio (recorte mais largo que a sub).
   **Sub que IGNORA o período (`sub_sources.ignore_period`, 0116):** também
   100% engine — `applyPeriodToFilters` particiona as fontes cobertas
