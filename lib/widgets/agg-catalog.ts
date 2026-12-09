@@ -1,4 +1,9 @@
-// Versão: 1.4 | Data: 08/12/2026
+// Versão: 1.5 | Data: 09/12/2026
+// v1.5 (09/12/2026): defsAggCatalogInput aceita as CORRESPONDÊNCIAS e inclui os
+//   campos UNIFICADOS (`unified:<key>`, via buildUnifiedFields — a MESMA
+//   construção do `available`) em numeric/countable/unifiedCond. Sem isso o
+//   FieldForm inline do construtor ofertava "↔ -MRR-" (prévia ok) e o save do
+//   campo 'calculado_agg' recusava com "Coluna desconhecida".
 // v1.4 (08/12/2026): anota a BASE de cada operando custom (annotateOperandBases)
 //   — rótulo repetido entre Bases resolve pela Base, nunca "Coluna ambígua".
 // v1.3 (17/09/2026): operandos da BASE MANUAL (`manual:<chave>`, 0142) — o
@@ -59,8 +64,10 @@ import {
 import {
   CORE_FIELDS,
   buildMatchFields,
+  buildUnifiedFields,
   type AvailableField,
 } from "./fields";
+import type { Correspondence } from "@/lib/correspondences";
 
 // Motivo exibido no seletor para "Data atual" no contexto agregado — o operando
 // tokeniza mas nunca compila (mensagem dedicada em validateCondAggRefs);
@@ -222,8 +229,8 @@ export function availableAggCatalogInput(
   };
 }
 
-/** Input derivado SÓ das defs + CORE_FIELDS (página /campos e servidor — sem
- *  `available`/correspondências, logo sem unifiedCond). `forbidden` = chaves
+/** Input derivado das defs + CORE_FIELDS + correspondências (página /campos e
+ *  servidor — sem `available`). `forbidden` = chaves
  *  proibidas como operando do campo em edição (self + dependentes transitivos);
  *  o servidor filtra aqui, a página /campos passa vazio e filtra no FieldForm
  *  (excludeKeys). */
@@ -233,9 +240,23 @@ export function defsAggCatalogInput(
   goalMetrics: GoalMetricDef[],
   manualSeries: ManualSeries[],
   manualFamilies: ManualAxisCatalog,
-  forbidden: Set<string> = new Set()
+  forbidden: Set<string> = new Set(),
+  // Campos UNIFICADOS: sem eles o servidor recusaria `unified:` que os sítios
+  // de widget ofertam (availableAggCatalogInput). Ausente = sítio sem
+  // correspondências (validador de import da IA), que não os oferta.
+  correspondences: Correspondence[] = []
 ): AggCatalogInput {
   const defs = allDefs.filter((d) => !isCoreDef(d));
+  // MESMA construção e appliesTo (record_types dos membros) do lado widget.
+  const unified = buildUnifiedFields(correspondences, sources);
+  const unifiedScoped = (
+    pred: (f: AvailableField) => boolean
+  ): ScopedAggField[] =>
+    unified.filter(pred).map((f) => ({
+      field: f.field,
+      label: f.label,
+      appliesTo: Object.keys(f.unifiedMembers ?? {}),
+    }));
   const allowed = defs.filter((d) => !forbidden.has(d.field_key));
   // Campos do registro CASADO (match:<fonte>:<ref>): MESMA construção dos
   // sítios de widget (buildMatchFields) — ref+rótulo idênticos byte a byte
@@ -263,6 +284,7 @@ export function defsAggCatalogInput(
           label: d.label,
           appliesTo: d.applies_to,
         })),
+      ...unifiedScoped((f) => f.isNumeric),
       ...matchScoped((f) => f.isNumeric),
     ],
     // Contáveis: datas/numéricos do núcleo (podem ser nulos) + qualquer custom,
@@ -282,6 +304,7 @@ export function defsAggCatalogInput(
           label: d.label,
           appliesTo: d.applies_to,
         })),
+      ...unifiedScoped((f) => f.isNumeric || f.isDate),
       ...matchScoped((f) => f.isNumeric || f.isDate),
     ],
     nested: allowed
@@ -302,6 +325,9 @@ export function defsAggCatalogInput(
         label: d.label,
         applies_to: d.applies_to,
       })),
+    unifiedCond: unified
+      .filter((f) => !f.isNumeric)
+      .map((f) => ({ field: f.field, label: f.label })),
     sources,
     goalMetrics,
     manualSeries,

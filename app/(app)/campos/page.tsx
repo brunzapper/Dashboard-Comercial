@@ -176,6 +176,7 @@ export default async function CamposPage({
             </p>
             <FieldsManager
               fields={fields}
+              correspondences={correspondences}
               currencyOptions={currencyOptions}
               ai={ai}
             />

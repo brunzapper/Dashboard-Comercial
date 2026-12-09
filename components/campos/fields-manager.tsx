@@ -60,6 +60,7 @@ import { useGoalMetrics } from "@/components/goal-metrics-context";
 import { useManualAxes, useManualSeries } from "@/components/manual-series-context";
 import { useSourceFolders } from "@/components/source-folders-context";
 import { perRecordCalcOperands } from "@/lib/records/calc-operands";
+import type { Correspondence } from "@/lib/correspondences";
 import {
   buildAggOperandCatalog,
   defsAggCatalogInput,
@@ -237,12 +238,19 @@ function FieldsSection({
   );
 }
 
+// Identidade estável (o default inline seria um array novo por render).
+const NO_CORRESPONDENCES: Correspondence[] = [];
+
 export function FieldsManager({
   fields,
+  correspondences = NO_CORRESPONDENCES,
   currencyOptions,
   ai,
 }: {
   fields: FieldDefinition[];
+  // Campos unificados (↔) — operandos do "Calculado (totais)", como no
+  // construtor e na validação do servidor.
+  correspondences?: Correspondence[];
   currencyOptions?: { value: string; label: string }[];
   /** Config pública de IA da org (0096) — habilita o botão "Criar com IA". */
   ai?: { provider: string; model: string; hasKey: boolean } | null;
@@ -267,8 +275,8 @@ export function FieldsManager({
   const catalog = useSources();
   // Memoizado: a digitação na busca re-renderiza o manager inteiro.
   const availableForHints = useMemo(
-    () => buildAvailableFields(fields, [], catalog),
-    [fields, catalog]
+    () => buildAvailableFields(fields, correspondences, catalog),
+    [fields, correspondences, catalog]
   );
   const decorate = (refs: RefOption[]): RefOption[] =>
     decorateRefOptions(refs, availableForHints, sourceLabels);
@@ -291,7 +299,15 @@ export function FieldsManager({
   // tooltip) é local e não toca nos labels (load-bearing).
   const aggRefs: RefOption[] = decorate(
     buildAggOperandCatalog(
-      defsAggCatalogInput(fields, catalog, goalMetrics, manualSeries, manualAxes)
+      defsAggCatalogInput(
+        fields,
+        catalog,
+        goalMetrics,
+        manualSeries,
+        manualAxes,
+        new Set(),
+        correspondences
+      )
     )
   );
   // Operandos PROIBIDOS na fórmula do campo em edição: ele próprio + quem já

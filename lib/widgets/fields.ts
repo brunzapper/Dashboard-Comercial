@@ -300,6 +300,44 @@ function decorateFormulaTexts(
   }
 }
 
+// Campos UNIFICADOS (`unified:<key>`, rótulo `↔ <Rótulo>`): construção ÚNICA
+// de ref+rótulo+membros — buildAvailableFields e o catálogo agregado do lado
+// defs (defsAggCatalogInput) derivam daqui (rótulo é load-bearing no
+// round-trip texto⇄tokens; sem isso o save recusava a fórmula que o editor do
+// construtor aceitou).
+// SUB-FONTES (0078): pai e sub compartilham o record_type, então o mapa por
+// record_type colidiria — RAIZ primeiro (first-wins), membro de sub só
+// preenche record_type SEM membro raiz. Assim o caminho client-side espelha a
+// consulta principal (fonte efetiva = raiz); o membro da sub em perna própria
+// resolve por source_key (correspondenceMapForSources), não por este mapa.
+export function buildUnifiedFields(
+  correspondences: Correspondence[],
+  sources: SourceDef[]
+): AvailableField[] {
+  const subKeys = new Set(sources.filter((s) => s.parentKey).map((s) => s.key));
+  return correspondences.map((c) => {
+    const members: Record<string, string> = {};
+    const withRef = c.members.filter((m) => m.field_ref);
+    for (const m of withRef) {
+      if (!subKeys.has(m.source_key) && !(m.record_type in members))
+        members[m.record_type] = m.field_ref;
+    }
+    for (const m of withRef) {
+      if (!(m.record_type in members)) members[m.record_type] = m.field_ref;
+    }
+    return {
+      field: `unified:${c.key}`,
+      label: `↔ ${c.label}`,
+      isNumeric: NUMERIC_DATA_TYPES.includes(c.data_type),
+      isDate: c.data_type === "data",
+      isBoolean: c.data_type === "booleano" || undefined,
+      isMoney: c.data_type === "moeda",
+      unified: true,
+      unifiedMembers: members,
+    };
+  });
+}
+
 /**
  * Junta os campos do núcleo + personalizados (field_definitions) + unificados
  * (correspondências globais). Os unificados aparecem como `unified:<key>`.
@@ -358,33 +396,7 @@ export function buildAvailableFields(
           code: originCode(f.source_field_id),
         }
   );
-  // SUB-FONTES (0078): pai e sub compartilham o record_type, então o mapa por
-  // record_type colidiria — RAIZ primeiro (first-wins), membro de sub só
-  // preenche record_type SEM membro raiz. Assim o caminho client-side espelha a
-  // consulta principal (fonte efetiva = raiz); o membro da sub em perna própria
-  // resolve por source_key (correspondenceMapForSources), não por este mapa.
-  const subKeys = new Set(sources.filter((s) => s.parentKey).map((s) => s.key));
-  const unified = correspondences.map((c) => {
-    const members: Record<string, string> = {};
-    const withRef = c.members.filter((m) => m.field_ref);
-    for (const m of withRef) {
-      if (!subKeys.has(m.source_key) && !(m.record_type in members))
-        members[m.record_type] = m.field_ref;
-    }
-    for (const m of withRef) {
-      if (!(m.record_type in members)) members[m.record_type] = m.field_ref;
-    }
-    return {
-      field: `unified:${c.key}`,
-      label: `↔ ${c.label}`,
-      isNumeric: NUMERIC_DATA_TYPES.includes(c.data_type),
-      isDate: c.data_type === "data",
-      isBoolean: c.data_type === "booleano" || undefined,
-      isMoney: c.data_type === "moeda",
-      unified: true,
-      unifiedMembers: members,
-    };
-  });
+  const unified = buildUnifiedFields(correspondences, sources);
   const match = buildMatchFields(customFields, sources);
   const all = [...core, TODAY_FIELD, ...custom, ...unified, ...match];
   decorateFormulaTexts(all, byKey);
