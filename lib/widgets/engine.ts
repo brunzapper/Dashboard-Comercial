@@ -121,6 +121,7 @@ import {
   type WidgetFilter,
   type WidgetRow,
 } from "./types";
+import { stripFilterTargets } from "./or-filter";
 import {
   fieldFk,
   fieldLabel,
@@ -372,9 +373,9 @@ export function sourceFilters(
     const pred = sourcePredicate(s, catalog);
     const rt = recordTypeOf(s, catalog);
     for (const f of pred) {
-      // Descarta targeting antigo do predicado; scope pelo record_type da pai.
-      const { sources: _s, record_types: _rt, ...rest } = f;
-      out.push({ ...rest, record_types: [rt] });
+      // Descarta targeting antigo do predicado (inclusive dentro de um grupo
+      // OU — 0158); scope pelo record_type da pai no filtro de topo.
+      out.push({ ...stripFilterTargets(f), record_types: [rt] });
     }
   }
   return out;

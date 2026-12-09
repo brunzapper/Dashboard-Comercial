@@ -96,6 +96,7 @@ import {
   type BucketFilterValue,
 } from "./quick-filters";
 import { SEARCH_FIELD_SEP } from "./view-filters";
+import { isOrFilter, orAlternatives, OR_FILTER_FIELD } from "./or-filter";
 import type { WidgetConfig, WidgetFilter } from "./types";
 
 // Mesmas colunas carregadas na página de Registros — satisfaz RecordRow.
@@ -131,6 +132,8 @@ function filterColumn(field: string): string | null {
  */
 export function listFilterFieldSupported(field: string): boolean {
   if (field.startsWith("unified:")) return true;
+  // Grupo OU (0158): as alternativas são conferidas por postgrestOrFilter.
+  if (field === OR_FILTER_FIELD) return true;
   return filterColumn(field) !== null;
 }
 
@@ -158,6 +161,31 @@ function postgrestCond(col: string, op: string, value: unknown): string | null {
     default:
       return null;
   }
+}
+
+/**
+ * Grupo OU (0158) na sintaxe de `.or()` do PostgREST: uma condição por
+ * alternativa (`col.op.valor`; `ilike` vira `col.ilike.*termo*`). Alternativa
+ * fora da whitelist de colunas ou com op sem tradução é DESCARTADA do OU — e,
+ * se sobrar alguma, o recorte fica mais ESTREITO que o do RPC (nunca mais
+ * largo). Sem alternativa traduzível ⇒ null (o chamador não filtra, como
+ * qualquer filtro sem tradução no modo lista). Compartilhado com a página de
+ * Registros (predicado da sub-base).
+ */
+export function postgrestOrFilter(f: WidgetFilter): string | null {
+  const conds: string[] = [];
+  for (const a of orAlternatives(f)) {
+    const col = filterColumn(a.field);
+    if (!col) continue;
+    if (a.op === "ilike") {
+      const term = String(a.value ?? "").replace(/[,()]/g, " ").trim();
+      if (term) conds.push(`${col}.ilike.*${term}*`);
+      continue;
+    }
+    const cond = postgrestCond(col, a.op, a.value);
+    if (cond) conds.push(cond);
+  }
+  return conds.length > 0 ? conds.join(",") : null;
 }
 
 /**
@@ -331,6 +359,15 @@ function buildRecordListQuery(
       const prts = rtsOf(f);
       if (prts) groups.push(passThrough(prts));
       if (groups.length > 0) q = q.or(groups.join(","));
+      continue;
+    }
+    // Grupo OU (0158, predicado de sub-base): `.or(alt1,alt2,...)`; com alvo,
+    // o pass-through entra no MESMO OU (espelho do wrapper do RPC).
+    if (isOrFilter(f)) {
+      const cond = postgrestOrFilter(f);
+      if (!cond) continue;
+      const rts = rtsOf(f);
+      q = q.or(rts ? `${passThrough(rts)},${cond}` : cond);
       continue;
     }
     // Busca textual (ilike): o field pode unir vários campos com '|' → OR entre

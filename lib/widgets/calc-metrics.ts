@@ -138,6 +138,7 @@ import {
   type MoneyBreakdown,
 } from "./currency";
 import type { Aggregation, FilterOp, Metric, WidgetFilter } from "./types";
+import { isOrFilter } from "./or-filter";
 
 // Sentinela de Metric.field para a métrica calculada ad-hoc (fórmula guardada na
 // própria métrica). Nunca é enviado ao RPC.
@@ -206,6 +207,9 @@ export function sourceScopeConds(
     { ref: "record_type", op: "=", value: recordTypeOf(key, sources) },
   ];
   for (const f of sourcePredicate(key, sources)) {
+    // Grupo OU (0158) não cabe numa lista de condições em E — degrada como o
+    // `ilike` (operando "—", nunca um recorte mais largo que a sub).
+    if (isOrFilter(f)) return null;
     if (f.op === "in") {
       const list = Array.isArray(f.value) ? f.value.filter(scalarValue) : null;
       if (!list || list.length === 0) return null;

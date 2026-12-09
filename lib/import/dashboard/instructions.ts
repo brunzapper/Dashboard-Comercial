@@ -94,6 +94,7 @@ import { DATE_TRANSFORMS } from "@/lib/widgets/fields";
 import { FILTER_OPS } from "@/lib/widgets/filter-ops";
 import { PALETTES } from "@/lib/widgets/palettes";
 import { DATE_TOKENS } from "@/lib/widgets/period";
+import { MAX_OR_ALTERNATIVES } from "@/lib/widgets/or-filter";
 import {
   AGG_LABELS,
   TRANSFORM_LABELS,
@@ -409,6 +410,18 @@ de data próprio (essencial p/ métricas tipo "reuniões"):
   "filter": [ { "field": "custom:data_reuniao", "op": "not_null" } ],
   "ignore_period": true                // opcional: a Sub-base NÃO respeita o filtro de período do dashboard (linhas sempre em "todo período" — ex.: "todos os ativos hoje")
 }
+
+As condições de "filter" valem TODAS juntas (E). Para "uma OU outra", use um
+grupo "@or" — a linha passa quando casa PELO MENOS UMA alternativa, e o grupo
+continua em E com as demais condições (um nível só; até ${MAX_OR_ALTERNATIVES} alternativas):
+
+  "filter": [
+    { "field": "custom:fonte", "op": "in", "value": ["Site", "Indicação"] },
+    { "field": "@or", "op": "or", "value": [
+      { "field": "custom:aceito_vendas", "op": "eq", "value": "Sim" },
+      { "field": "stage", "op": "eq", "value": "Lead Qualificado" }
+    ] }
+  ]
 
 ## "correspondences" — campos unificados a criar
 

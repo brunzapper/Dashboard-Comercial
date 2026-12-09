@@ -76,6 +76,7 @@ import { recordMatchesConds } from "@/lib/widgets/calc-metrics";
 import { recordRawValue } from "@/lib/widgets/quick-filters";
 import type { AvailableField } from "@/lib/widgets/fields";
 import type { FilterOp, WidgetFilter } from "@/lib/widgets/types";
+import { isOrFilter, orAlternatives } from "@/lib/widgets/or-filter";
 import { resolveCadence, type SeriesSetting } from "@/lib/series/cadence";
 import {
   occurrencesToOpen,
@@ -336,6 +337,11 @@ export function fieldFilterMatches(
   filter: WidgetFilter,
   rawOf: (ref: string) => unknown
 ): boolean {
+  // Grupo OU (0158): casa quando PELO MENOS UMA alternativa casa. Grupo sem
+  // alternativa válida é fail-closed (false), como op desconhecido.
+  if (isOrFilter(filter)) {
+    return orAlternatives(filter).some((a) => fieldFilterMatches(a, rawOf));
+  }
   if (filter.op === "ilike") {
     const term = String(filter.value ?? "")
       .trim()

@@ -1,4 +1,5 @@
-<!-- Versão: 1.60 | Data: 08/12/2026 -->
+<!-- Versão: 1.61 | Data: 08/12/2026 -->
+<!-- v1.61 (08/12/2026): §1.3 — filtro da Sub-base aceita grupos "OU". -->
 <!-- v1.60 (08/12/2026): "Posição da meta" (ghostPlacement: ao lado | atrás). -->
 <!-- v1.59 (08/12/2026): "Separar a 2ª dimensão em séries" (splitSeries). -->
 <!-- v1.58 (08/12/2026): comparar com meta vale também com "Agrupar período". -->
@@ -307,7 +308,11 @@ lead, negócio ou fechamento. Todo registro tem:
   recortadas por um filtro fixo, com um campo de data próprio para o período.
   Exemplo: uma Sub-base "Reuniões" = Leads cujo campo "Data Reunião" está
   preenchido, usando "Data Reunião" como campo de período. Sub-bases aparecem
-  indentadas (com `↳`) nas listas de seleção.
+  indentadas (com `↳`) nas listas de seleção. O filtro da Sub-base junta as
+  condições com E e aceita **grupos "OU"** ("E pelo menos uma destas"): ex.
+  Fonte está em (Site, Indicação) E (Aceito por vendas = Sim OU Etapa = Lead
+  Qualificado). Um operando de fórmula com escopo numa Sub-base que usa grupo
+  "OU" fica vazio ("—") — use a Base-mãe com SOMASE ou um campo calculado.
 - **Atenção à palavra "Fonte"**: na interface, "Fonte" designa APENAS o campo
   do CRM que indica o canal de aquisição do lead (campo `custom:fonte`). A
   fonte de dados do sistema chama-se sempre "Base". (Em documentos técnicos

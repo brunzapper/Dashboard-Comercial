@@ -20,6 +20,9 @@
 //   tabela — a sub isenta entra nos widgets sem recorte de período (engine).
 // v1.5 (07/08/2026): as actions não revalidam mais ("/", "layout") — refresh
 //   pós-sucesso via useRefreshOnActionOk (form libera quando a action retorna).
+// v1.6 (08/12/2026): GRUPOS "OU" (0158) — além das condições em E, o filtro
+//   ganha grupos "pelo menos uma destas"; cada grupo é gravado como UM filtro
+//   `@or` (lib/widgets/or-filter.ts) e segue em E com as demais condições.
 "use client";
 
 import { useActionState, useEffect, useMemo, useRef, useState } from "react";
@@ -53,6 +56,13 @@ import {
 import { useRefreshOnActionOk } from "@/lib/use-debounced-refresh";
 import { sourceLabel, type SourceDef, type SourceKey } from "@/lib/sources";
 import type { WidgetFilter } from "@/lib/widgets/types";
+import {
+  isOrFilter,
+  leafFilters,
+  makeOrFilter,
+  MAX_OR_ALTERNATIVES,
+  orAlternatives,
+} from "@/lib/widgets/or-filter";
 import {
   FilterValuePicker,
   type FilterValueSource,
@@ -125,6 +135,32 @@ function toFilter(conds: Cond[]): WidgetFilter[] {
     });
 }
 
+const emptyCond = (): Cond => ({ field: "", op: "eq", value: "" });
+
+// Filtro gravado → condições em E + grupos OU (cada grupo = alternativas).
+function splitFilter(filter: WidgetFilter[] | undefined): {
+  conds: Cond[];
+  groups: Cond[][];
+} {
+  const list = filter ?? [];
+  return {
+    conds: toConds(list.filter((f) => !isOrFilter(f))),
+    groups: list.filter(isOrFilter).map((f) => toConds(orAlternatives(f))),
+  };
+}
+
+// Condições em E + grupos OU → WidgetFilter[]. Grupo com UMA alternativa
+// preenchida vira condição comum; sem nenhuma, some.
+function toFilterWithGroups(conds: Cond[], groups: Cond[][]): WidgetFilter[] {
+  const out = toFilter(conds);
+  for (const g of groups) {
+    const alts = toFilter(g);
+    if (alts.length === 1) out.push(alts[0]);
+    else if (alts.length > 1) out.push(makeOrFilter(alts));
+  }
+  return out;
+}
+
 // Cache de MÓDULO das listas do picker de valor (responsável/operação por id;
 // etapa por base pai) — compartilhado entre os formulários da página.
 const subValueOptionCache = new Map<
@@ -172,6 +208,81 @@ function subFilterValueSource(
   };
 }
 
+// Uma linha campo / operador / valor / remover — a mesma nas condições em E e
+// nas alternativas de um grupo OU.
+function CondRow({
+  cond,
+  fieldOptions,
+  parentKey,
+  selectOptionsByField,
+  onChange,
+  onRemove,
+  removeDisabled,
+}: {
+  cond: Cond;
+  fieldOptions: ComboboxOption[];
+  parentKey: string;
+  selectOptionsByField?: Record<string, string[]>;
+  onChange: (patch: Partial<Cond>) => void;
+  onRemove: () => void;
+  removeDisabled: boolean;
+}) {
+  const vs = NO_VALUE_OPS.has(cond.op)
+    ? null
+    : subFilterValueSource(cond.field, parentKey, selectOptionsByField);
+  return (
+    <div className="flex items-start gap-1.5">
+      <div className="flex-1">
+        <Combobox
+          options={fieldOptions}
+          value={cond.field}
+          onValueChange={(v) => onChange({ field: v })}
+          placeholder="Campo"
+          aria-label="Campo"
+        />
+      </div>
+      <div className="w-40">
+        <Combobox
+          options={OP_OPTIONS}
+          value={cond.op}
+          onValueChange={(v) => onChange({ op: v })}
+          searchable={false}
+          aria-label="Operador"
+        />
+      </div>
+      {NO_VALUE_OPS.has(cond.op) ? (
+        <div className="flex-1" />
+      ) : vs && ["eq", "neq", "in"].includes(cond.op) ? (
+        <FilterValuePicker
+          source={vs}
+          multi={cond.op === "in"}
+          value={cond.value}
+          onChange={(value) => onChange({ value })}
+          ariaLabel="Valor"
+        />
+      ) : (
+        <Input
+          value={Array.isArray(cond.value) ? cond.value.join(", ") : cond.value}
+          onChange={(e) => onChange({ value: e.target.value })}
+          placeholder="Valor"
+          className="flex-1"
+          aria-label="Valor"
+        />
+      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        onClick={onRemove}
+        aria-label="Remover condição"
+        disabled={removeDisabled}
+      >
+        <Trash2 className="size-4" />
+      </Button>
+    </div>
+  );
+}
+
 function SubSourceForm({
   sub,
   roots,
@@ -203,11 +314,14 @@ function SubSourceForm({
   const [periodField, setPeriodField] = useState(
     sub?.defaultPeriodField ?? "source_created_at"
   );
+  const initialSplit = useMemo(() => splitFilter(sub?.filter), [sub?.filter]);
   const [conds, setConds] = useState<Cond[]>(
-    sub?.filter && sub.filter.length > 0
-      ? toConds(sub.filter)
-      : [{ field: "", op: "eq", value: "" }]
+    initialSplit.conds.length > 0 || initialSplit.groups.length > 0
+      ? initialSplit.conds
+      : [emptyCond()]
   );
+  // Grupos "pelo menos uma destas" (OU) — cada um segue em E com o resto.
+  const [groups, setGroups] = useState<Cond[][]>(initialSplit.groups);
   const [ignorePeriod, setIgnorePeriod] = useState(
     Boolean(sub?.ignorePeriod)
   );
@@ -217,7 +331,10 @@ function SubSourceForm({
   }, [state.ok, onDone]);
 
   const fieldOptions = fieldOptionsByParent[parentKey] ?? [];
-  const filterJson = useMemo(() => JSON.stringify(toFilter(conds)), [conds]);
+  const filterJson = useMemo(
+    () => JSON.stringify(toFilterWithGroups(conds, groups)),
+    [conds, groups]
+  );
   // O valor salvo DA SUB entra aqui (a lista probed é por PAI), com rótulo do
   // catálogo de datas da pai; campo excluído degrada para o valor cru.
   const periodOptions = useMemo(
@@ -232,10 +349,29 @@ function SubSourceForm({
 
   const setCond = (i: number, patch: Partial<Cond>) =>
     setConds((prev) => prev.map((c, j) => (j === i ? { ...c, ...patch } : c)));
-  const addCond = () =>
-    setConds((prev) => [...prev, { field: "", op: "eq", value: "" }]);
+  const addCond = () => setConds((prev) => [...prev, emptyCond()]);
   const removeCond = (i: number) =>
     setConds((prev) => prev.filter((_, j) => j !== i));
+  const setAlt = (g: number, i: number, patch: Partial<Cond>) =>
+    setGroups((prev) =>
+      prev.map((grp, gi) =>
+        gi === g ? grp.map((c, j) => (j === i ? { ...c, ...patch } : c)) : grp
+      )
+    );
+  const addAlt = (g: number) =>
+    setGroups((prev) =>
+      prev.map((grp, gi) => (gi === g ? [...grp, emptyCond()] : grp))
+    );
+  const removeAlt = (g: number, i: number) =>
+    setGroups((prev) =>
+      prev.map((grp, gi) => (gi === g ? grp.filter((_, j) => j !== i) : grp))
+    );
+  const addGroup = () =>
+    setGroups((prev) => [...prev, [emptyCond(), emptyCond()]]);
+  const removeGroup = (g: number) =>
+    setGroups((prev) => prev.filter((_, gi) => gi !== g));
+  // Precisa sobrar ao menos uma condição em algum lugar.
+  const totalConds = conds.length + groups.reduce((n, g) => n + g.length, 0);
 
   return (
     <form action={formAction} className="flex flex-col gap-4">
@@ -324,70 +460,81 @@ function SubSourceForm({
       </div>
 
       <div className="flex flex-col gap-2">
-        <Label>Filtro (todas as condições, em E)</Label>
+        <Label>Filtro</Label>
+        <p className="text-muted-foreground text-xs">
+          A linha entra na sub-base quando atende TODAS as condições abaixo e,
+          em cada grupo &quot;OU&quot;, PELO MENOS UMA das alternativas.
+        </p>
         {conds.map((c, i) => (
-          <div key={i} className="flex items-start gap-1.5">
-            <div className="flex-1">
-              <Combobox
-                options={fieldOptions}
-                value={c.field}
-                onValueChange={(v) => setCond(i, { field: v })}
-                placeholder="Campo"
-                aria-label="Campo"
-              />
-            </div>
-            <div className="w-40">
-              <Combobox
-                options={OP_OPTIONS}
-                value={c.op}
-                onValueChange={(v) => setCond(i, { op: v })}
-                searchable={false}
-                aria-label="Operador"
-              />
-            </div>
-            {!NO_VALUE_OPS.has(c.op) ? (
-              (() => {
-                const vs = subFilterValueSource(
-                  c.field,
-                  parentKey,
-                  selectOptionsByField
-                );
-                return vs && ["eq", "neq", "in"].includes(c.op) ? (
-                  <FilterValuePicker
-                    source={vs}
-                    multi={c.op === "in"}
-                    value={c.value}
-                    onChange={(value) => setCond(i, { value })}
-                    ariaLabel="Valor"
-                  />
-                ) : (
-                  <Input
-                    value={Array.isArray(c.value) ? c.value.join(", ") : c.value}
-                    onChange={(e) => setCond(i, { value: e.target.value })}
-                    placeholder="Valor"
-                    className="flex-1"
-                    aria-label="Valor"
-                  />
-                );
-              })()
-            ) : (
-              <div className="flex-1" />
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => removeCond(i)}
-              aria-label="Remover condição"
-              disabled={conds.length <= 1}
-            >
-              <Trash2 className="size-4" />
-            </Button>
-          </div>
+          <CondRow
+            key={i}
+            cond={c}
+            fieldOptions={fieldOptions}
+            parentKey={parentKey}
+            selectOptionsByField={selectOptionsByField}
+            onChange={(patch) => setCond(i, patch)}
+            onRemove={() => removeCond(i)}
+            removeDisabled={totalConds <= 1}
+          />
         ))}
         <Button type="button" variant="outline" size="sm" onClick={addCond}>
           <Plus className="size-4" />
           Adicionar condição
+        </Button>
+
+        {groups.map((grp, g) => (
+          <div
+            key={g}
+            className="flex flex-col gap-1.5 rounded-md border border-dashed p-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium">
+                E pelo menos uma destas (OU)
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => removeGroup(g)}
+                aria-label="Remover grupo OU"
+                disabled={totalConds - grp.length < 1}
+              >
+                <Trash2 className="size-4" />
+                Remover grupo
+              </Button>
+            </div>
+            {grp.map((c, i) => (
+              <div key={i} className="flex flex-col gap-1.5">
+                {i > 0 ? (
+                  <span className="text-muted-foreground pl-1 text-xs">ou</span>
+                ) : null}
+                <CondRow
+                  cond={c}
+                  fieldOptions={fieldOptions}
+                  parentKey={parentKey}
+                  selectOptionsByField={selectOptionsByField}
+                  onChange={(patch) => setAlt(g, i, patch)}
+                  onRemove={() => removeAlt(g, i)}
+                  removeDisabled={grp.length <= 1 || totalConds <= 1}
+                />
+              </div>
+            ))}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="self-start"
+              onClick={() => addAlt(g)}
+              disabled={grp.length >= MAX_OR_ALTERNATIVES}
+            >
+              <Plus className="size-4" />
+              Adicionar alternativa
+            </Button>
+          </div>
+        ))}
+        <Button type="button" variant="outline" size="sm" onClick={addGroup}>
+          <Plus className="size-4" />
+          Adicionar grupo OU
         </Button>
       </div>
 
@@ -572,7 +719,8 @@ export function SubSourcesManager({
                     {sourceLabel(s.parentKey ?? "", sources)}
                   </TableCell>
                   <TableCell className="text-muted-foreground text-xs">
-                    {(s.filter ?? []).length}
+                    {leafFilters(s.filter ?? []).length}
+                    {(s.filter ?? []).some(isOrFilter) ? " (com OU)" : ""}
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center justify-end gap-1">

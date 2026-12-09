@@ -169,6 +169,13 @@ import {
 } from "@/lib/widgets/agg-catalog";
 import { DATA_TYPE_LABELS, type DataType } from "@/lib/records/types";
 import {
+  isOrFilter,
+  makeOrFilter,
+  MAX_OR_ALTERNATIVES,
+  OR_FILTER_FIELD,
+  orAlternatives,
+} from "@/lib/widgets/or-filter";
+import {
   DASHBOARD_IMPORT_FORMAT,
   DASHBOARD_IMPORT_VERSION,
   IMPORT_PRESET_PREFIX,
@@ -542,8 +549,14 @@ export function validateDashboardImport(
   // escopo @sub declarado neste mesmo JSON.
   const subSpecs = asArray(parsed.subSources);
   const presetSubs: PresetSubSource[] = [];
+  // Grupo OU (0158): as alternativas entram na assinatura como tuplas também
+  // (ordem de chaves do jsonb gravado ≠ ordem do JSON da IA).
+  const subFilterTuple = (c: WidgetFilter): unknown[] =>
+    isOrFilter(c)
+      ? [c.field, c.op, orAlternatives(c).map(subFilterTuple)]
+      : [c.field, c.op, c.value ?? null];
   const normSubFilter = (f: WidgetFilter[]) =>
-    JSON.stringify(f.map((c) => [c.field, c.op, c.value ?? null]));
+    JSON.stringify(f.map(subFilterTuple));
   subSpecs.forEach((s, i) => {
     const where = `subSources[${i}]`;
     if (!isRecord(s)) {
@@ -572,18 +585,18 @@ export function validateDashboardImport(
       );
       return;
     }
-    const filter: WidgetFilter[] = [];
-    for (const [j, c] of asArray(s.filter).entries()) {
-      if (!isRecord(c)) continue;
+    // Uma condição do recorte (ou alternativa de um grupo OU — 0158).
+    const parseSubCond = (c: unknown, at: string): WidgetFilter | null => {
+      if (!isRecord(c)) return null;
       const field = asString(c.field);
       const op = asString(c.op);
       if (!field || !SUB_FILTER_OPS.has(op)) {
         errors.push(
-          `${where}.filter[${j}]: operador inválido ("${op}"). Válidos: ${[...SUB_FILTER_OPS].join(", ")}.`
+          `${at}: operador inválido ("${op}"). Válidos: ${[...SUB_FILTER_OPS].join(", ")}.`
         );
-        continue;
+        return null;
       }
-      if (!checkRef(field, `${where}.filter[${j}]`)) continue;
+      if (!checkRef(field, at)) return null;
       // Recorte de Sub-base compara a COLUNA CRUA no RPC (fora do resolver de
       // nomes do engine — resolveFkFilterNames NÃO passa aqui): nome de
       // responsável/operação não funciona neste predicado.
@@ -595,11 +608,42 @@ export function validateDashboardImport(
         )
       ) {
         errors.push(
-          `${where}.filter[${j}]: o recorte de Sub-base compara o id interno (UUID) de "${field}" — nomes não são resolvidos aqui. Use o UUID ou filtre pelo nome no próprio widget.`
+          `${at}: o recorte de Sub-base compara o id interno (UUID) de "${field}" — nomes não são resolvidos aqui. Use o UUID ou filtre pelo nome no próprio widget.`
         );
+        return null;
+      }
+      return { field, op: op as WidgetFilter["op"], value: c.value };
+    };
+    const filter: WidgetFilter[] = [];
+    for (const [j, c] of asArray(s.filter).entries()) {
+      const at = `${where}.filter[${j}]`;
+      if (isRecord(c) && c.field === OR_FILTER_FIELD) {
+        const alts: WidgetFilter[] = [];
+        for (const [k, a] of asArray(c.value).entries()) {
+          if (isRecord(a) && a.field === OR_FILTER_FIELD) {
+            errors.push(
+              `${at}.value[${k}]: grupo "@or" dentro de outro grupo não é aceito (um nível só).`
+            );
+            continue;
+          }
+          const leaf = parseSubCond(a, `${at}.value[${k}]`);
+          if (leaf) alts.push(leaf);
+        }
+        if (alts.length > MAX_OR_ALTERNATIVES) {
+          errors.push(
+            `${at}: o grupo "@or" aceita no máximo ${MAX_OR_ALTERNATIVES} alternativas.`
+          );
+          continue;
+        }
+        if (alts.length === 0) {
+          errors.push(`${at}: o grupo "@or" precisa de pelo menos uma alternativa válida.`);
+          continue;
+        }
+        filter.push(alts.length === 1 ? alts[0] : makeOrFilter(alts));
         continue;
       }
-      filter.push({ field, op: op as WidgetFilter["op"], value: c.value });
+      const leaf = parseSubCond(c, at);
+      if (leaf) filter.push(leaf);
     }
     if (filter.length === 0) {
       errors.push(

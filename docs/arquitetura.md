@@ -1,4 +1,5 @@
-<!-- Versão: 4.0 | Data: 08/12/2026 -->
+<!-- Versão: 4.1 | Data: 08/12/2026 -->
+<!-- v4.1 (08/12/2026): §4.8 — grupo OU no recorte da sub-base (0158). -->
 <!-- v4.0 (08/12/2026): §4.1 — rótulo de campo repetido entre Bases resolve pela Base (forma `[Base · Rótulo]`); invariante 49. -->
 <!-- v3.9 (08/12/2026): §4.1 — comparação com meta INTEGRADA ao catálogo de indicadores (rollup/direção) e grade única em 4 superfícies + evento "goal". -->
 <!-- v3.8 (08/12/2026): §4.1 — base de comparação "goal" (Comparar com meta) + grade de metas mês a mês no construtor. -->
@@ -2159,6 +2160,19 @@ Reunião* e a sub Leads/Clientes Lite → *Data da mudança de etapa*.
   senão pai+sub colidiriam num mesmo coalesce). Como cada `record_type` tem UMA
   fonte efetiva, `byType`/coalesce/`record_type in` continuam chaveados por
   `record_type` e o par `run_widget_query`/`_snapshot` fica intocado.
+- **Grupo "OU" no recorte (0158, 08/12/2026):** o `filter` da sub é uma lista
+  em E que pode conter grupos `{field:"@or", op:"or", value:[alternativas]}`
+  — "Fonte em (A,B) E (Aceito = Sim OU Etapa = Lead Qualificado)". Módulo
+  único PURO `lib/widgets/or-filter.ts` (parse `parseFiltersWithOr` usado pela
+  action e pelo editor, um nível só, teto `MAX_OR_ALTERNATIVES`). Cada
+  consumidor do predicado o traduz: RPC (0158 — achata as alternativas no
+  MESMO laço de filtros e monta `(alt1 or alt2)`), modo lista e página de
+  Registros (`postgrestOrFilter` → `.or()`), avaliação local
+  (`fieldFilterMatches` — automações, contagem de conectados) e
+  `sourceFilters` (targeting só no TOPO do grupo; `stripFilterTargets` limpa as
+  alternativas). Operando com escopo da sub (`agg:…@sub`) NÃO o expressa:
+  `sourceScopeConds` devolve null e o operando fica "—" (como sub com
+  `ilike`). O grupo é do recorte de sub-base; filtros de widget seguem em E.
 - **Mapa de unificados SEMPRE por perna (v1.6):** TODA consulta (`runWidget`,
   `runCalculatedWidget` — calc/calculadora/nota/card/`{=…}` — e as pernas por
   métrica) monta `p_correspondences` com `correspondenceMapForSources(corrs,
