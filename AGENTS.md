@@ -102,8 +102,10 @@ This version has breaking changes — APIs, conventions, and file structure may 
   membro DELA (senão um `unified:` bucketizaria pela data da pai). Vale nos 3
   choke points (computeRows/pernas por métrica/`runCalculatedWidget`, com o
   período DA RODADA — atual, perna do businessDayAlign ou comparação);
-  caminhos client-side (`dateAgg`/listas) não rejanelam pela data da sub
-  (limitação documentada). Catálogo por-registro dos campos calculados é ÚNICO
+  o "Agrupar período" (`runWidgetByPeriod`, 09/12/2026) faz o MESMO por
+  busca própria do escopo + membro do unificado POR BUSCA
+  (`unifiedMembersForSources`) — listas seguem sem rejanelar (limitação
+  documentada). Catálogo por-registro dos campos calculados é ÚNICO
   (`perRecordCalcOperands`, `lib/records/calc-operands.ts`) — os dois editores
   e a validação do servidor derivam dele; não monte listas paralelas.
 - **Datas são strings no fuso de Brasília (0079/0080):** valores DATETIME

@@ -1,4 +1,7 @@
-// Versão: 1.3 | Data: 23/07/2026
+// Versão: 1.4 | Data: 09/12/2026
+// v1.4 (09/12/2026): `unifiedMembersForSources` — o membro POR record_type das
+//   fontes efetivas de uma busca, p/ os caminhos client-side ("Agrupar
+//   período") lerem a data da SUB quando é ela que traz o registro.
 // v1.3 (23/07/2026): multi-org — orgId opcional filtra as correspondências da
 //   organização ativa (RLS já escopa; o filtro resolve a visão multi-org).
 // Fase 8: correspondências de colunas GLOBAIS. Um "campo unificado" liga colunas
@@ -149,6 +152,41 @@ export function correspondenceMapForSources(
     if (refs.length > 0) map[c.key] = refs;
   }
   return map;
+}
+
+/**
+ * Membro de cada campo unificado POR record_type, escolhido pelas fontes
+ * EFETIVAS de uma busca client-side: a fonte efetiva daquele record_type
+ * (sub avulsa ou raiz) vence; sem membro dela, o da RAIZ; sem raiz, qualquer.
+ * É o par client-side do `correspondenceMapForSources` — sem ele, um lead
+ * trazido pela sub "SALs" seria agrupado pela data da Base Leads
+ * (`AvailableField.unifiedMembers` é raiz-primeiro).
+ */
+export function unifiedMembersForSources(
+  correspondences: Correspondence[],
+  sourceKeys: string[],
+  catalog: SourceDef[] = []
+): Record<string, Record<string, string>> {
+  const want = new Set(sourceKeys);
+  const subKeys = new Set(
+    catalog.filter((s) => s.parentKey).map((s) => s.key)
+  );
+  const rank = (m: CorrespondenceMember): number =>
+    want.has(m.source_key) ? 0 : subKeys.has(m.source_key) ? 2 : 1;
+  const out: Record<string, Record<string, string>> = {};
+  for (const c of correspondences) {
+    const best: Record<string, { ref: string; rank: number }> = {};
+    for (const m of c.members) {
+      if (!m.field_ref || !m.record_type) continue;
+      const r = rank(m);
+      const cur = best[m.record_type];
+      if (!cur || r < cur.rank) best[m.record_type] = { ref: m.field_ref, rank: r };
+    }
+    const map: Record<string, string> = {};
+    for (const [rt, b] of Object.entries(best)) map[rt] = b.ref;
+    if (Object.keys(map).length > 0) out[c.key] = map;
+  }
+  return out;
 }
 
 /**
