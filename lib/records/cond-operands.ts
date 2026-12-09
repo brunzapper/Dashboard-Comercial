@@ -16,6 +16,8 @@ export interface CustomCondField {
   label: string;
   // record_types do campo — só p/ anotar a Base do operando (operand-bases).
   applies_to?: string[] | null;
+  // Campo Sim/Não — só p/ o aviso de literal (lib/records/boolean-values.ts).
+  boolean?: boolean;
 }
 
 // Tipos de campo personalizados aceitos como operando condicional.

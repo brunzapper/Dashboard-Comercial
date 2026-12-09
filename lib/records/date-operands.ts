@@ -35,6 +35,9 @@ export interface OperandRef {
   // da fonte casada. Campo cuja `base` é ela é o que tem valor ali — desempata
   // rótulos `↪ Fonte: Campo` repetidos entre Bases.
   matchSourceRoot?: string;
+  // Campo Sim/Não (09/12/2026, lib/records/boolean-values.ts): habilita o
+  // aviso de comparação com texto que não seja true/false.
+  isBoolean?: boolean;
 }
 
 // Alias histórico: RefOption (nascido no FormulaBuilder antigo) e OperandRef

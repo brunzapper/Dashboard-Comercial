@@ -46,6 +46,7 @@ import {
   type AutoOperationsConfigRow,
 } from "@/components/configuracoes/auto-operations-manager";
 import { BackLink } from "@/components/ui/back-link";
+import { selectOptionsByFieldFor } from "@/lib/records/boolean-values";
 
 // Título da aba (template do layout completa "— {appName}").
 export const metadata = { title: "Bases" };
@@ -66,14 +67,8 @@ export default async function FontesPage() {
   // Options dos campos seleção (31/07/2026): alimentam o picker de VALOR do
   // editor de filtro (rótulos em vez de texto cru). custom e overrides core
   // (0086 — ref = nome cru da coluna, ex. pipeline) entram.
-  const selectOptionsByField: Record<string, string[]> = {};
-  for (const f of fields) {
-    if (f.data_type !== "selecao") continue;
-    const opts = (f.options ?? []).map((o) => String(o)).filter(Boolean);
-    if (opts.length === 0) continue;
-    selectOptionsByField[isCoreDef(f) ? f.field_key : `custom:${f.field_key}`] =
-      opts;
-  }
+  // Sim/Não (09/12/2026) entra com true/false — lista, nunca texto livre.
+  const selectOptionsByField = selectOptionsByFieldFor(fields);
 
   // Opções de campo do editor de filtro por fonte PAI (raiz): colunas do núcleo
   // + campos personalizados que se aplicam ao record_type da pai. Overrides

@@ -82,6 +82,7 @@ import {
   type FilterValueSource,
 } from "@/components/filters/filter-value-picker";
 import { listFilterOptionCandidates } from "@/app/(app)/dashboards/actions";
+import { staticFilterOptions } from "@/lib/records/boolean-values";
 import type { AutomationFieldCatalog } from "@/lib/kanban/automations/actions";
 import {
   MAX_RULE_CONDITIONS,
@@ -820,7 +821,7 @@ export function autoFilterValueSource(
   return {
     kind: "static",
     storeAs: "value",
-    load: () => Promise.resolve(opts.map((o) => ({ value: o, label: o }))),
+    load: () => Promise.resolve(staticFilterOptions(opts)),
   };
 }
 

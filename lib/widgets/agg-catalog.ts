@@ -41,6 +41,7 @@ import {
 } from "@/lib/records/date-operands";
 import { NUMERIC_DATA_TYPES, type DataType } from "@/lib/records/types";
 import { annotateOperandBases } from "@/lib/records/operand-bases";
+import { annotateBooleanOperands } from "@/lib/records/boolean-values";
 import { isCoreDef } from "@/lib/records/core-defs";
 import type { GoalMetricDef } from "@/lib/metas/metrics";
 import type { SourceDef } from "@/lib/sources";
@@ -132,7 +133,14 @@ export function buildAggOperandCatalog(input: AggCatalogInput): OperandRef[] {
   for (const f of [...input.customCond, ...input.customDate]) {
     if (!appliesTo.has(f.field_key)) appliesTo.set(f.field_key, f.applies_to);
   }
-  return annotateOperandBases(catalog, appliesTo, input.sources).map((o) =>
+  // Campos Sim/Não (09/12/2026): aviso de literal que não seja true/false.
+  const booleanKeys = new Set(
+    input.customCond.filter((f) => f.boolean).map((f) => f.field_key)
+  );
+  return annotateBooleanOperands(
+    annotateOperandBases(catalog, appliesTo, input.sources),
+    booleanKeys
+  ).map((o) =>
     o.ref === TODAY_REF ? { ...o, disabledReason: TODAY_IN_AGG_REASON } : o
   );
 }
@@ -195,6 +203,7 @@ export function availableAggCatalogInput(
         field_key: d.field_key,
         label: d.label,
         applies_to: d.applies_to,
+        boolean: d.data_type === "booleano",
       })),
     customDate: defs
       .filter((d) => d.data_type === "data")
@@ -284,6 +293,7 @@ export function defsAggCatalogInput(
         field_key: d.field_key,
         label: d.label,
         applies_to: d.applies_to,
+        boolean: d.data_type === "booleano",
       })),
     customDate: allowed
       .filter((d) => d.data_type === "data")

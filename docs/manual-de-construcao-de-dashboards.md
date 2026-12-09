@@ -1,4 +1,5 @@
-<!-- Versão: 1.61 | Data: 08/12/2026 -->
+<!-- Versão: 1.62 | Data: 09/12/2026 -->
+<!-- v1.62 (09/12/2026): campo Sim/Não escolhido em LISTA nos filtros (grava true/false); aviso na fórmula. -->
 <!-- v1.61 (08/12/2026): §1.3 — filtro da Sub-base aceita grupos "OU". -->
 <!-- v1.60 (08/12/2026): "Posição da meta" (ghostPlacement: ao lado | atrás). -->
 <!-- v1.59 (08/12/2026): "Separar a 2ª dimensão em séries" (splitSeries). -->
@@ -312,7 +313,8 @@ lead, negócio ou fechamento. Todo registro tem:
   condições com E e aceita **grupos "OU"** ("E pelo menos uma destas"): ex.
   Fonte está em (Site, Indicação) E (Aceito por vendas = Sim OU Etapa = Lead
   Qualificado). Um operando de fórmula com escopo numa Sub-base que usa grupo
-  "OU" fica vazio ("—") — use a Base-mãe com SOMASE ou um campo calculado.
+  "OU" (ex.: `[Contagem de registros · SALs]`) respeita o grupo; só uma
+  alternativa com "contém" o deixa vazio ("—").
 - **Atenção à palavra "Fonte"**: na interface, "Fonte" designa APENAS o campo
   do CRM que indica o canal de aquisição do lead (campo `custom:fonte`). A
   fonte de dados do sistema chama-se sempre "Base". (Em documentos técnicos
@@ -2302,6 +2304,13 @@ Filtros fixos do widget (sempre aplicados, invisíveis ao leitor). Por linha:
 | "não vazio" | `not_null` | campo com valor (não pede valor) |
 
 - Vários filtros = **E** (todos precisam valer).
+- **Campo Sim/Não** (booleano): o valor é escolhido numa lista **Sim / Não**
+  — nunca digitado. O que fica gravado é `true`/`false`, o valor real do
+  campo. Vale em todo editor de filtro: este, a barra da tabela, o recorte da
+  Sub-base, o perfil de Operação e as automações. Texto digitado à mão ("Sim")
+  não casa com o campo e zerava o recorte em silêncio. Numa **fórmula**,
+  comparar um campo Sim/Não com outro texto (ex.: `[Aceito por vendas?] =
+  "Sim"`) gera um aviso: ele só aceita `true` ou `false`.
 - **Responsável e Operação filtram pelo NOME**: nesses campos o valor é
   escolhido num seletor de rótulos (nada de id interno) e o que fica gravado
   é o nome exato do cadastro — o sistema o traduz para a pessoa/operação na

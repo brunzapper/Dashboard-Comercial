@@ -31,6 +31,7 @@ import {
 } from "./cond-operands";
 import { transitiveFormulaDependents } from "./formula-deps";
 import { annotateOperandBases } from "./operand-bases";
+import { annotateBooleanOperands } from "./boolean-values";
 
 const CORE_NUMERIC = CORE_FIELDS.filter((f) => f.isNumeric);
 
@@ -110,6 +111,9 @@ export function perRecordCalcOperands(
   const customCondFields: CustomCondField[] = fields
     .filter((f) => COND_DATA_TYPES.includes(f.data_type))
     .map((f) => ({ field_key: f.field_key, label: f.label }));
+  const booleanKeys = new Set(
+    fields.filter((f) => f.data_type === "booleano").map((f) => f.field_key)
+  );
 
   const numericRefsRaw: OperandRef[] = [
     ...CORE_NUMERIC.map((f) => ({
@@ -129,10 +133,13 @@ export function perRecordCalcOperands(
   // resolve pela Base, nunca "Coluna ambígua" (lib/records/operand-bases.ts).
   const appliesTo = new Map(fields.map((f) => [f.field_key, f.applies_to]));
   const numericRefs = annotateOperandBases(numericRefsRaw, appliesTo, sources);
-  const allRefs: OperandRef[] = annotateOperandBases(
-    [...numericRefs, ...allCondOperands(customCondFields, sources)],
-    appliesTo,
-    sources
+  const allRefs: OperandRef[] = annotateBooleanOperands(
+    annotateOperandBases(
+      [...numericRefs, ...allCondOperands(customCondFields, sources)],
+      appliesTo,
+      sources
+    ),
+    booleanKeys
   );
 
   const excludeKeys = editingKey

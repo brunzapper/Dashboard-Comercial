@@ -1,4 +1,5 @@
-<!-- Versão: 4.1 | Data: 08/12/2026 -->
+<!-- Versão: 4.3 | Data: 09/12/2026 -->
+<!-- v4.3 (09/12/2026): §4.8 — campo Sim/Não em filtro é LISTA (true/false); aviso de literal na fórmula. -->
 <!-- v4.2 (08/12/2026): §4.8 — operando com escopo de sub com grupo OU deixa de degradar (condição `or`). -->
 <!-- v4.1 (08/12/2026): §4.8 — grupo OU no recorte da sub-base (0158). -->
 <!-- v4.0 (08/12/2026): §4.1 — rótulo de campo repetido entre Bases resolve pela Base (forma `[Base · Rótulo]`); invariante 49. -->
@@ -2165,6 +2166,17 @@ Reunião* e a sub Leads/Clientes Lite → *Data da mudança de etapa*.
   senão pai+sub colidiriam num mesmo coalesce). Como cada `record_type` tem UMA
   fonte efetiva, `byType`/coalesce/`record_type in` continuam chaveados por
   `record_type` e o par `run_widget_query`/`_snapshot` fica intocado.
+- **Campo Sim/Não em filtro é LISTA, nunca texto (09/12/2026):** o valor
+  gravado de um booleano é `true`/`false`, e o predicado da sub-base (como o
+  do perfil de operação e das automações) compara a coluna CRUA — o "Sim"
+  digitado à mão na sub "SALs" nunca casava e a sub contava só a outra
+  alternativa do grupo OU. Módulo ÚNICO `lib/records/boolean-values.ts`:
+  `selectOptionsByFieldFor` (mapa de valores dos três editores de predicado —
+  seleção + Sim/Não), `staticFilterOptions` (rótulo Sim/Não → valor
+  true/false) e `AvailableField.isBoolean` (construtor e barra da tabela).
+  Na FÓRMULA, `booleanLiteralWarnings` (via `validateFormulaForContext`,
+  operandos marcados por `annotateBooleanOperands` nos dois catálogos únicos)
+  avisa comparação com texto que não seja true/false — aviso, não bloqueio.
 - **Grupo "OU" no recorte (0158, 08/12/2026):** o `filter` da sub é uma lista
   em E que pode conter grupos `{field:"@or", op:"or", value:[alternativas]}`
   — "Fonte em (A,B) E (Aceito = Sim OU Etapa = Lead Qualificado)". Módulo
