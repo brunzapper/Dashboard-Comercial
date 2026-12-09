@@ -113,6 +113,8 @@ import { RecordsTable } from "@/components/registros/records-table";
 import { Button } from "@/components/ui/button";
 import { ManageMenu } from "@/components/registros/manage-menu";
 import { BackLink } from "@/components/ui/back-link";
+import { isOrFilter } from "@/lib/widgets/or-filter";
+import { postgrestOrFilter } from "@/lib/widgets/record-list";
 
 // Rede de segurança p/ as Server Actions desta página. 300 cobre o turno da
 // inserção por IA (laço com orçamento de 240s, como na Home); no plano
@@ -329,8 +331,13 @@ export default async function RegistrosPage({
   if (de) query = query.gte("source_created_at", de);
   if (ate) query = query.lte("source_created_at", `${ate}T23:59:59`);
   if (busca) query = query.ilike("title", `%${busca}%`);
-  // Predicado da sub-fonte (todas as condições em E).
+  // Predicado da sub-fonte (condições em E; grupo OU — 0158 — vira `.or()`).
   for (const f of subFilter) {
+    if (isOrFilter(f)) {
+      const cond = postgrestOrFilter(f);
+      if (cond) query = query.or(cond);
+      continue;
+    }
     const col = f.field.startsWith("custom:")
       ? `custom_fields->>${f.field.slice(7)}`
       : f.field;

@@ -1,4 +1,5 @@
-<!-- Versão: 3.37 | Data: 19/11/2026 -->
+<!-- Versão: 3.38 | Data: 08/12/2026 -->
+<!-- v3.38 (08/12/2026): 0158 — grupo OU (`@or`) nos filtros dos RPCs de widget (predicado de sub-base). -->
 <!-- v3.37 (19/11/2026): prefixos duplicados 0017/0049 renumerados p/ 00170/00171 e 00490/00491 (Supabase Preview). -->
 <!-- v3.36 (19/11/2026): 0156 completa — `source_fields.options`, triggers de
      manutenção a partir de `field_definitions`/`data_sources` e
@@ -853,8 +854,8 @@ de `anon`/`authenticated`.
 
 | Função | Versão vigente | Papel |
 |---|---|---|
-| `run_widget_query` | **0121** (recriada 20×: 0011, 0015, 0020, 0025, 0028, 0034, 0035, 0039, 0040, 0042, 0047, 0048, 0049, 0050, 0052, 0054, 0072, 0085, 0105, 0121) | Monta SQL dinâmico contra `records` a partir da config JSONB do widget. 0105: op interno `in_ci` (fusão de perfis de operação); 0121: predicado `deleted_at is null` (lixeira fora) |
-| `run_widget_query_snapshot` | **0121** (0056, 0057, 0072, 0085, 0105, 0121) | Cópia apontada para `snapshot_records`, com restrições do snapshot aplicadas internamente (`is_mock OR restrições`); EXECUTE só para service role. 0121: o predicado da lixeira é ESPELHADO e NO-OP (`snapshot_records.deleted_at` é sempre null — a captura exclui a lixeira) |
+| `run_widget_query` | **0158** (recriada 22×: 0011, 0015, 0020, 0025, 0028, 0034, 0035, 0039, 0040, 0042, 0047, 0048, 0049, 0050, 0052, 0054, 0072, 0085, 0105, 0121, 0153, 0158) | Monta SQL dinâmico contra `records` a partir da config JSONB do widget. 0105: op interno `in_ci` (fusão de perfis de operação); 0121: predicado `deleted_at is null` (lixeira fora); 0153: `id` como coluna de filtro; 0158: grupo OU `{field:"@or", op:"or", value:[alternativas]}` |
+| `run_widget_query_snapshot` | **0158** (0056, 0057, 0072, 0085, 0105, 0121, 0153, 0158) | Cópia apontada para `snapshot_records`, com restrições do snapshot aplicadas internamente (`is_mock OR restrições`); EXECUTE só para service role. 0121: o predicado da lixeira é ESPELHADO e NO-OP (`snapshot_records.deleted_at` é sempre null — a captura exclui a lixeira) |
 
 **Invariante:** toda migração que recriar `run_widget_query` DEVE recriar
 `run_widget_query_snapshot` (e `_widget_match_expr` ↔ `_widget_match_expr_snap`) no
@@ -1188,6 +1189,7 @@ contato de um lead alheio.
 | 0155 | bitrix_spa_sources | Processos Inteligentes do Bitrix como Bases: `data_sources.bitrix_entity_type_id` (+ único parcial por org), `bitrix_spa_config`, `bitrix_spa_loaded_at`; tabela `sync_source_requests` (triagem: solicitar → ajustar → aprovar; RLS admin da org); `data_sources.bitrix_activity_owner`, `bitrix_task_queue.owner_entity` e `bitrix_writeback_queue.entity` passam a aceitar `dynamic_<id>`. Nenhuma coluna nova em `records` (item SPA usa `source_id` prefixado `<tipo>:<id>`). **Não recria as RPCs de widget** |
 | 0156 | source_fields | ESQUEMA POR BASE: tabela `source_fields` (`core:<coluna>` = perfil do núcleo; `custom:<key>`; rótulo/ordem/visibilidade por Base; origem e ciclo de vida) com RLS da org (escrita `manage_field_definitions`) e BACKFILL idempotente (`applies_to` declarado ∪ chaves preenchidas ∪ núcleo preenchido; `calculado_agg` fora; campo "global" sem dado na Base NÃO entra). Triggers `_source_fields_from_def`/`_source_fields_for_new_source` mantêm o lado custom; `options` guarda as fases declaradas; `source_field_fill` dá o % preenchido. `registros_populated_refs` recriada (corpo da 0121) contando `closed` só quando TRUE. Resolvedor `lib/records/base-schema.ts`; sem a tabela o app cai no legado. **Não recria as RPCs de widget** |
 | 0157 | widget_images | Imagens ENVIADAS do widget Imagem: tabela `widget_images` (RLS por org; insert exige `auth_board_editable`) + bucket privado `widget-images` (2 MiB; png/jpg/webp/gif). Substitui a URL externa; `settings.image.assetId`. **Não recria as RPCs de widget** |
+| 0158 | widget_filter_or_group | `run_widget_query` e `run_widget_query_snapshot` recriados a partir da 0153 com as MESMAS linhas acrescentadas nas duas (invariante 1): filtro GRUPO OU `{field:"@or", op:"or", value:[alternativas]}`. O grupo é ACHATADO antes do laço de filtros — cada alternativa passa pelo MESMO laço (todos os operadores/ramos valem dentro do grupo, sem duplicar SQL) marcada com `__or_tag`, e as partes de WHERE que ela gera são recolhidas em vez de irem para o E; depois do laço cada grupo vira UMA parte `(alt1 or alt2 …)` com o pass-through por fonte do próprio grupo. Alternativa sem predicado ⇒ grupo neutro; um nível só (grupo aninhado ergue exceção). Sem `@or` no payload, SQL byte-idêntico ao da 0153. Só o predicado de SUB-BASE o produz (`lib/widgets/or-filter.ts`) |
 
 
 ### 0157 — Imagens enviadas do widget Imagem

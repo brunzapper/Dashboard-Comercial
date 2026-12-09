@@ -293,7 +293,11 @@ export type FilterOp =
   | "gt_num"
   | "gte_num"
   | "lt_num"
-  | "lte_num";
+  | "lte_num"
+  // GRUPO OU (0158) — só com `field: "@or"`; `value` = alternativas
+  // (WidgetFilter[]). Interno do predicado de SUB-BASE (lib/widgets/or-filter.ts);
+  // fora da UI de filtros do widget.
+  | "or";
 
 export interface Dimension {
   field: string;

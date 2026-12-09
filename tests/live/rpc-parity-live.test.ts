@@ -1,4 +1,6 @@
-// Versão: 1.0 | Data: 24/07/2026
+// Versão: 1.1 | Data: 08/12/2026
+// v1.1 (08/12/2026): grupo OU (0158) com pass-through por record_type — o
+//   recolhimento das partes de cada alternativa é a lógica nova do par.
 // PARIDADE EXECUTADA das RPCs de widget (complemento da guarda estática
 // tests/rpc-parity.test.ts — fecha o item 1 da §6 do manual): roda a MESMA
 // config em `run_widget_query` (dados vivos) e `run_widget_query_snapshot`
@@ -154,6 +156,26 @@ describe.skipIf(!URL || !KEY)("paridade RPC executada (banco vivo)", () => {
         p_source: "records",
         p_metrics: [{ field: `custom:${REUNIAO_KEY}`, agg: "count" }],
         p_filters: [{ field: "record_type", op: "in", value: ["lead"] }],
+      },
+    },
+    {
+      name: "grupo OU (0158) em E com outra condição, escopado em negócios",
+      args: {
+        p_source: "records",
+        p_dimensions: [{ field: "pipeline" }],
+        p_metrics: [{ field: "*", agg: "count" }],
+        p_filters: [
+          { field: "value", op: "gt_num", value: 0 },
+          {
+            field: "@or",
+            op: "or",
+            record_types: ["negocio"],
+            value: [
+              { field: "pipeline", op: "eq_ci", value: "inbound" },
+              { field: "value", op: "gte_num", value: 1000 },
+            ],
+          },
+        ],
       },
     },
     {

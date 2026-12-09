@@ -55,6 +55,7 @@ import {
 import { SOURCE_LABELS_CONFIG_KEY } from "@/lib/config/source-labels";
 import { resequenceAfterMove } from "@/lib/source-folders";
 import type { WidgetFilter } from "@/lib/widgets/types";
+import { parseFiltersWithOr } from "@/lib/widgets/or-filter";
 
 // Guard de escrita da área Fontes: papel admin (como sempre) + o override
 // individual `deny` da área, que agora barra também a escrita (não só a page).
@@ -81,6 +82,8 @@ const SUB_FILTER_OPS = new Set([
 // Saneia o predicado (JSON do form) para WidgetFilter[]: mantém só condições com
 // field não-vazio e op reconhecido. Ops sem valor (is_null/not_null) não exigem
 // value. Nunca aceita `sources`/`record_types` (o scope é aplicado no engine).
+// Grupo OU (0158): `{field:"@or", op:"or", value:[...]}` tem as alternativas
+// saneadas pela MESMA regra (parseFiltersWithOr — um nível só).
 function parseSubFilter(raw: FormDataEntryValue | null): WidgetFilter[] {
   let parsed: unknown;
   try {
@@ -88,17 +91,12 @@ function parseSubFilter(raw: FormDataEntryValue | null): WidgetFilter[] {
   } catch {
     return [];
   }
-  if (!Array.isArray(parsed)) return [];
-  const out: WidgetFilter[] = [];
-  for (const c of parsed) {
-    if (!c || typeof c !== "object") continue;
-    const field = String((c as { field?: unknown }).field ?? "").trim();
-    const op = String((c as { op?: unknown }).op ?? "").trim();
-    if (!field || !SUB_FILTER_OPS.has(op)) continue;
-    const value = (c as { value?: unknown }).value;
-    out.push({ field, op: op as WidgetFilter["op"], value });
-  }
-  return out;
+  return parseFiltersWithOr(parsed, (c) => {
+    const field = String(c.field ?? "").trim();
+    const op = String(c.op ?? "").trim();
+    if (!field || !SUB_FILTER_OPS.has(op)) return null;
+    return { field, op: op as WidgetFilter["op"], value: c.value };
+  });
 }
 
 export interface SourceLabelsActionState {
