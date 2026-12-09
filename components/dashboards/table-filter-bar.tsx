@@ -50,6 +50,7 @@ import {
   type FilterValueSource,
 } from "@/components/filters/filter-value-picker";
 import { listFilterOptionCandidates } from "@/app/(app)/dashboards/actions";
+import { BOOLEAN_FILTER_OPTIONS } from "@/lib/records/boolean-values";
 import { useNavPending } from "./pending-context";
 
 const FILTER_OP_OPTIONS = FILTER_OPS.map((o) => ({ value: o.op, label: o.label }));
@@ -98,6 +99,14 @@ export function TableFilterBar({
   // (documentado); campos selecao custom seguem texto (o valor já é rótulo).
   const filterValueSource = (field: string): FilterValueSource | null => {
     const af = available.find((a) => a.field === field);
+    // Sim/Não (09/12/2026): lista que grava true/false — nunca texto livre.
+    if (af?.isBoolean) {
+      return {
+        kind: "static",
+        storeAs: "value",
+        load: () => Promise.resolve(BOOLEAN_FILTER_OPTIONS),
+      };
+    }
     const kind =
       af?.fk === "responsible"
         ? ("responsible" as const)

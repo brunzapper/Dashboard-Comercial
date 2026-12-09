@@ -25,6 +25,7 @@ import {
   sourceScopeConds,
   validateCondAggRefs,
 } from "@/lib/widgets/calc-metrics";
+import { booleanLiteralWarnings } from "./boolean-values";
 import type { OperandRef } from "./date-operands";
 import {
   formulaRefs,
@@ -78,7 +79,7 @@ export function validateFormulaForContext(
     }
     const v = validateFormula(formula, refs);
     return v.ok
-      ? { ok: true, warnings: [] }
+      ? { ok: true, warnings: booleanLiteralWarnings(formula, ctx.catalog) }
       : { ok: false, error: v.error ?? "Fórmula inválida.", warnings: [] };
   }
   const v = validateFormula(formula, refs);
@@ -89,7 +90,13 @@ export function validateFormulaForContext(
   if (!p.ok) {
     return { ok: false, error: p.error ?? "Fórmula inválida.", warnings: [] };
   }
-  return { ok: true, warnings: scopeWarnings(formula, ctx) };
+  return {
+    ok: true,
+    warnings: [
+      ...scopeWarnings(formula, ctx),
+      ...booleanLiteralWarnings(formula, ctx.catalog),
+    ],
+  };
 }
 
 // Operandos `agg:…@<fonte>` que o lowering NÃO consegue abaixar viram operando

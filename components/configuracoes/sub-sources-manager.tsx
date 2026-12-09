@@ -68,6 +68,7 @@ import {
   type FilterValueSource,
 } from "@/components/filters/filter-value-picker";
 import { listFilterOptionCandidates } from "@/app/(app)/dashboards/actions";
+import { staticFilterOptions } from "@/lib/records/boolean-values";
 import {
   createSubSource,
   deleteSubSource,
@@ -204,7 +205,7 @@ function subFilterValueSource(
   return {
     kind: "static",
     storeAs: "value",
-    load: () => Promise.resolve(opts.map((o) => ({ value: o, label: o }))),
+    load: () => Promise.resolve(staticFilterOptions(opts)),
   };
 }
 
