@@ -368,6 +368,7 @@ import {
   VisibleOptionsPicker,
 } from "@/components/dashboards/widget-builder-rows";
 import type { FilterValueSource } from "@/components/filters/filter-value-picker";
+import { BOOLEAN_FILTER_OPTIONS } from "@/lib/records/boolean-values";
 import { ComparisonSection } from "@/components/dashboards/widget-builder-comparison";
 import { BusinessDayFields } from "@/components/dashboards/widget-builder-goals";
 import { CardModeSection } from "@/components/dashboards/card-mode-section";
@@ -1181,6 +1182,13 @@ function WidgetBuilderInner({
     const def = ref.startsWith("custom:")
       ? customDefsByKey.get(ref.slice("custom:".length))
       : fieldDefSplit.core.get(ref);
+    // Sim/Não (09/12/2026): lista que grava true/false — nunca texto livre.
+    if (
+      def?.data_type === "booleano" ||
+      available.find((a) => a.field === ref)?.isBoolean
+    ) {
+      return { kind: "static", options: BOOLEAN_FILTER_OPTIONS };
+    }
     if (def?.data_type !== "selecao") return null;
     const opts = def.options ?? [];
     if (opts.length === 0) return null;

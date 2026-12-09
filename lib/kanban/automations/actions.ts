@@ -60,6 +60,7 @@ import { ensureKanbanConfigGate } from "../config-gate";
 import { KANBAN_OVERFLOW_KEY } from "../types";
 import { loadKanbanOwnerContext, runBoardAutomations } from "./engine";
 import { setFieldTargetError } from "./evaluate";
+import { selectOptionsByFieldFor } from "@/lib/records/boolean-values";
 import {
   ownerColumn,
   parseAutomationRule,
@@ -470,14 +471,10 @@ export async function getAutomationFieldOptions(
       labels
     );
   }
-  const selectOptionsByField: Record<string, string[]> = {};
-  for (const f of (fieldsData ?? []) as FieldDefinition[]) {
-    if (f.data_type !== "selecao") continue;
-    const opts = (f.options ?? []).map((o) => String(o)).filter(Boolean);
-    if (opts.length === 0) continue;
-    selectOptionsByField[isCoreDef(f) ? f.field_key : `custom:${f.field_key}`] =
-      opts;
-  }
+  // Sim/Não (09/12/2026) entra com true/false — lista, nunca texto livre.
+  const selectOptionsByField = selectOptionsByFieldFor(
+    (fieldsData ?? []) as FieldDefinition[]
+  );
   // Alvos de "Definir campo": base do quadro + gerais, aprovados pela MESMA
   // régua da avaliação (setFieldTargetError) — nunca uma lista paralela.
   const settable = available.filter(

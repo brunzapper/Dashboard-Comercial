@@ -180,6 +180,13 @@ This version has breaking changes — APIs, conventions, and file structure may 
   (`AggCondition.any`, chave via `condTriple`, devolvida ao RPC como `@or`
   por `condFilters`) — só alternativa `ilike` ainda degrada p/ "—". Consumidor NOVO do predicado da sub trata o
   `@or` — nunca o ignore em silêncio (recorte mais largo que a sub).
+  **Campo Sim/Não em filtro é LISTA (09/12/2026):** todo editor de valor de
+  filtro (sub-base, perfil, automação, construtor, barra da tabela) oferece
+  Sim/Não que GRAVA `true`/`false` — o predicado compara a coluna crua e
+  "Sim" digitado nunca casava. Dono único `lib/records/boolean-values.ts`
+  (`selectOptionsByFieldFor`/`staticFilterOptions`/`isBoolean`); fórmula que
+  compara booleano com outro texto AVISA (`booleanLiteralWarnings` no
+  `validateFormulaForContext`). Editor novo de predicado usa esse módulo.
   **Sub que IGNORA o período (`sub_sources.ignore_period`, 0116):** também
   100% engine — `applyPeriodToFilters` particiona as fontes cobertas
   (record_type todo-isento sai do `byType`; caso misto força o sintético com

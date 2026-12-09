@@ -53,6 +53,9 @@ export interface AvailableField {
   label: string;
   isNumeric: boolean; // pode ser métrica sum/avg
   isDate: boolean; // aceita transform (dia/mês/...)
+  // Campo Sim/Não (09/12/2026): o valor do FILTRO sai de uma lista Sim/Não
+  // que grava true/false (lib/records/boolean-values.ts), nunca texto livre.
+  isBoolean?: boolean;
   // Métrica monetária: value/mrr (moeda do registro) ou campo 'moeda'/'calculado'
   // -moeda. Habilita as opções de moeda/conversão da métrica no construtor.
   isMoney?: boolean;
@@ -124,7 +127,7 @@ export const CORE_FIELDS: AvailableField[] = [
   { field: "sale_type", label: "Tipo de venda", isNumeric: false, isDate: false },
   { field: "channel", label: "Canal", isNumeric: false, isDate: false },
   { field: "currency", label: "Moeda", isNumeric: false, isDate: false },
-  { field: "closed", label: "Fechado?", isNumeric: false, isDate: false },
+  { field: "closed", label: "Fechado?", isNumeric: false, isDate: false, isBoolean: true },
   { field: "responsible_id", label: "Responsável", isNumeric: false, isDate: false, fk: "responsible" },
   { field: "operation_id", label: "Operação", isNumeric: false, isDate: false, fk: "operation" },
   { field: "related_lead_id", label: "Lead relacionado", isNumeric: false, isDate: false, fk: "lead" },
@@ -345,6 +348,7 @@ export function buildAvailableFields(
           label: f.label,
           isNumeric: NUMERIC_DATA_TYPES.includes(f.data_type),
           isDate: f.data_type === "data",
+          isBoolean: f.data_type === "booleano" || undefined,
           isMoney: resolveFieldMoney(f).isMoney,
           editableCapable: f.data_type !== "calculado",
           // Campo de Sync do Bitrix (custom com source_field_id) → grava de volta.
@@ -375,6 +379,7 @@ export function buildAvailableFields(
       label: `↔ ${c.label}`,
       isNumeric: NUMERIC_DATA_TYPES.includes(c.data_type),
       isDate: c.data_type === "data",
+      isBoolean: c.data_type === "booleano" || undefined,
       isMoney: c.data_type === "moeda",
       unified: true,
       unifiedMembers: members,
@@ -455,6 +460,7 @@ export function buildMatchFields(
         label: `↪ ${srcLabel}: ${f.label}`,
         isNumeric: NUMERIC_DATA_TYPES.includes(f.data_type),
         isDate: f.data_type === "data",
+        isBoolean: f.data_type === "booleano" || undefined,
         isMoney: resolveFieldMoney(f).isMoney,
         source: src,
         baseLabel: f.label,

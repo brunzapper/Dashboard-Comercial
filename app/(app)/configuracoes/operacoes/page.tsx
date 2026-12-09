@@ -14,7 +14,6 @@ import { requireSettingsArea } from "@/lib/auth/access";
 import { getActiveOrgId } from "@/lib/auth/org";
 import { loadOrgAiConfigPublic } from "@/lib/ai/config";
 import { loadSources } from "@/lib/config/sources";
-import { isCoreDef } from "@/lib/records/core-defs";
 import { CORE_FIELDS } from "@/lib/widgets/fields";
 import type { WidgetFilter } from "@/lib/widgets/types";
 import type { ComboboxOption } from "@/components/ui/combobox";
@@ -23,6 +22,7 @@ import {
   type OperationRow,
 } from "@/components/admin/operations-manager";
 import { OperationsAiSheet } from "@/components/admin/operations-ai-sheet";
+import { selectOptionsByFieldFor } from "@/lib/records/boolean-values";
 
 // Título da aba (template do layout completa "— {appName}").
 export const metadata = { title: "Operações" };
@@ -71,16 +71,10 @@ export default async function OperacoesPage() {
   // Options dos campos seleção (31/07/2026): alimentam o picker de VALOR do
   // editor de perfil. Overrides core (0086) entram pela coluna CRUA (o ref
   // `custom:<coluna core>` resolveria custom_fields->>'…', sempre null).
-  const selectOptionsByField: Record<string, string[]> = {};
-  for (const f of fieldsData ?? []) {
-    if ((f.data_type as string) !== "selecao") continue;
-    const opts = ((f.options as unknown[]) ?? [])
-      .map((o) => String(o))
-      .filter(Boolean);
-    if (opts.length === 0) continue;
-    const key = f.field_key as string;
-    selectOptionsByField[isCoreDef(f) ? key : `custom:${key}`] = opts;
-  }
+  // Sim/Não (09/12/2026) entra com true/false — lista, nunca texto livre.
+  const selectOptionsByField = selectOptionsByFieldFor(
+    (fieldsData ?? []) as Parameters<typeof selectOptionsByFieldFor>[0]
+  );
 
   return (
     <div className="flex flex-col gap-6">
