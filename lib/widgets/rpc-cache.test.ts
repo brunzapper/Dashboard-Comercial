@@ -124,6 +124,56 @@ describe("withRpcTtlCache", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("teto de concorrência: no máximo N execuções reais em voo (fila no app)", async () => {
+    process.env.WIDGET_RPC_CONCURRENCY = "2";
+    let inFlight = 0;
+    let peak = 0;
+    const releases: Array<() => void> = [];
+    const { client, calls } = fakeClient(async () => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise<void>((r) => releases.push(r));
+      inFlight -= 1;
+      return { data: [], error: null };
+    });
+    const db = withRpcTtlCache(client, "u:1");
+    const all = [1, 2, 3, 4, 5].map((i) =>
+      db.rpc("run_widget_query", { p_marker: i })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(2);
+    while (releases.length) {
+      releases.shift()!();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    await Promise.all(all);
+    expect(calls).toHaveLength(5);
+    expect(peak).toBe(2);
+    delete process.env.WIDGET_RPC_CONCURRENCY;
+  });
+
+  it("statement timeout repete UMA vez; outro erro não repete", async () => {
+    let n = 0;
+    const { client, calls } = fakeClient(async () => {
+      n += 1;
+      return n === 1
+        ? { data: null, error: { message: "canceling statement due to statement timeout" } }
+        : { data: [{ metric_1: 3 }], error: null };
+    });
+    const db = withRpcTtlCache(client, "u:1");
+    const r = await db.rpc("run_widget_query", { p_marker: "t" });
+    expect(r.error).toBeNull();
+    expect(calls).toHaveLength(2);
+
+    const { client: c2, calls: calls2 } = fakeClient(async () => ({
+      data: null,
+      error: { message: "Métrica requer coluna numérica" },
+    }));
+    const r2 = await withRpcTtlCache(c2, "u:2").rpc("run_widget_query", {});
+    expect(r2.error?.message).toMatch(/numérica/);
+    expect(calls2).toHaveLength(1);
+  });
+
   it("outros RPCs e .from passam direto, sem cache", async () => {
     const { client, calls } = fakeClient(okImpl);
     const db = withRpcTtlCache(client, "u:1");

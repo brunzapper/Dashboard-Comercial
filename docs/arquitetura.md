@@ -975,6 +975,17 @@ engine muta rows in place). É melhor esforço (instâncias não compartilham o
 store) e implica staleness de até o TTL após sync/edição — aceitável, o
 reconcile é horário.
 
+**Teto de concorrência do RPC (09/12/2026):** a execução REAL (cache miss)
+de `run_widget_query` passa por um semáforo de MÓDULO em `rpc-cache.ts`
+(env `WIDGET_RPC_CONCURRENCY`, default 4 por instância) e um
+`statement timeout` repete UMA vez, de volta à fila. O `task-limiter` (8
+widgets por lote) não conta as RPCs internas de um widget (pernas, comparação,
+operandos) nem lotes de abas/usuários diferentes: um painel com campos
+unificados chegava a 8–12 RPCs no mesmo segundo, cada uma varrendo `records`
+e descomprimindo `custom_fields` por linha, e todas estouravam juntas os 8s do
+papel `authenticated` na instância pequena. Esperar na fila do app não conta
+para o timeout do banco.
+
 **Merge por bucket p/ dimensão `custom:` + transform (23/07/2026):** o ramo
 `custom:` da DIMENSÃO no RPC agrupa pelo VALOR CRU de `custom_fields->>key`
 (o transform é só rótulo) — valores com hora viravam um grupo POR REGISTRO
