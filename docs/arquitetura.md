@@ -1,4 +1,5 @@
-<!-- Versão: 4.3 | Data: 09/12/2026 -->
+<!-- Versão: 4.4 | Data: 09/12/2026 -->
+<!-- v4.4 (09/12/2026): §4.8 — "Agrupar período" com sub-base: data da sub, escopo por busca própria, sem contagem dupla. -->
 <!-- v4.3 (09/12/2026): §4.8 — campo Sim/Não em filtro é LISTA (true/false); aviso de literal na fórmula. -->
 <!-- v4.2 (08/12/2026): §4.8 — operando com escopo de sub com grupo OU deixa de degradar (condição `or`). -->
 <!-- v4.1 (08/12/2026): §4.8 — grupo OU no recorte da sub-base (0158). -->
@@ -2218,6 +2219,18 @@ Reunião* e a sub Leads/Clientes Lite → *Data da mudança de etapa*.
   TODAS as pernas e cairiam também sobre a sub. "Agrupar período" e o modo
   lista ficam no **absorver** (a perna extra não vira série nesses tipos) —
   limitação v1.
+- **"Agrupar período" com sub-base (09/12/2026):** o caminho client-side
+  (`runWidgetByPeriod`) espelha o RPC em três pontos. (1) As buscas passam o
+  CATÁLOGO a `runRecordList` — sem ele a sub virava uma fonte desconhecida e
+  não trazia linha. (2) Cada registro lembra as fontes EFETIVAS da busca que
+  o trouxe, e o membro do unificado sai delas (`unifiedMembersForSources`,
+  `lib/correspondences.ts`) — `AvailableField.unifiedMembers` é raiz-primeiro
+  e agrupava um lead da sub "SALs" pela data da Base Leads. (3) Operando com
+  escopo (`agg:…@<fonte>`) conta numa busca SÓ da fonte do escopo, com o
+  período e o membro DELA (par client-side do `scopedAuxInputs`); e na perna
+  por métrica, um record_type que a perna busca por fora (fonte extra) vem só
+  dos extras — o lead exibido pela sub e trazido pela pai não conta duas
+  vezes. Fiscalizado por `lib/widgets/engine-by-period-sub.test.ts`.
 - **Sub-base que IGNORA o filtro de período (`ignore_period`, 0116):** flag por
   sub (checkbox "Ignorar filtro de período" em `/registros/bases` →
   `SourceDef.ignorePeriod`): as linhas dela entram nas consultas SEM recorte de

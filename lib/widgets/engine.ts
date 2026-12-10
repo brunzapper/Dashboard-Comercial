@@ -1,4 +1,7 @@
-// Versão: 1.17 | Data: 08/12/2026
+// Versão: 1.18 | Data: 09/12/2026
+// v1.18 (09/12/2026): "Agrupar período" com sub-base — buscas com o catálogo,
+//   membro do unificado pela fonte que trouxe o registro, operando com escopo
+//   por busca própria do escopo e sem contagem dupla na perna.
 // v1.17 (08/12/2026): a meta (comparison.base = "goal") vale também no
 //   "Agrupar período" (`dateAgg`) — `runWidgetByPeriod` retornava antes do
 //   bloco e o gráfico ficava sem meta. Bloco extraído p/ `attachGoalComparison`.
@@ -262,6 +265,7 @@ import {
 import {
   correspondenceMapForSources,
   unifiedMemberRef,
+  unifiedMembersForSources,
   type Correspondence,
 } from "@/lib/correspondences";
 import {
@@ -1241,7 +1245,12 @@ async function runWidgetByPeriod(
   rates: CurrencyRates,
   conversionPeriod: ConversionYQ,
   // Catálogo de fontes p/ abaixar operandos com escopo (`agg:…@<fonte>`).
-  catalog: SourceDef[] = BUILTIN_SOURCES
+  catalog: SourceDef[] = BUILTIN_SOURCES,
+  // Correspondências CRUAS + fontes efetivas de um conjunto (09/12/2026): o
+  // membro do unificado de cada registro sai da fonte que o TROUXE (sub
+  // avulsa ⇒ a data da sub), como o coalesce por perna do caminho RPC.
+  correspondences: Correspondence[] = [],
+  effKeysOf: (srcs?: SourceKey[]) => SourceKey[] = (srcs) => srcs ?? []
 ): Promise<WidgetData> {
   const dims: Dimension[] = config.splitBySource
     ? [{ field: "record_type" }, ...config.dimensions]
@@ -1291,9 +1300,13 @@ async function runWidgetByPeriod(
   // nunca derruba o widget (mesma postura das pernas do caminho RPC).
   let extraOk = true;
   const [records, extraFetched, topUp] = await Promise.all([
-    runRecordList(supabase, displayConfig, period, available) as Promise<
-      RecordRow[]
-    >,
+    runRecordList(
+      supabase,
+      displayConfig,
+      period,
+      available,
+      catalog
+    ) as Promise<RecordRow[]>,
     extraSources.length > 0
       ? (runRecordList(
           supabase,
@@ -1304,7 +1317,8 @@ async function runWidgetByPeriod(
             settings: { ...config.settings, limit: undefined },
           },
           period,
-          available
+          available,
+          catalog
         ) as Promise<RecordRow[]>).catch(() => {
           extraOk = false;
           return [] as RecordRow[];
@@ -1321,24 +1335,42 @@ async function runWidgetByPeriod(
             settings: { ...config.settings, limit: undefined },
           },
           period,
-          available
+          available,
+          catalog
         ).catch(() => {
           extraOk = false;
           return [] as RecordRow[];
         })
       : Promise.resolve([] as RecordRow[]),
   ]);
+  // Membro do unificado POR BUSCA (09/12/2026): cada registro lembra as
+  // fontes efetivas da busca que o trouxe — um lead vindo da sub "SALs" usa a
+  // data da SALs, não a da Base Leads (`unifiedMembers` é raiz-primeiro).
+  const membersByRecord = new WeakMap<
+    RecordRow,
+    Record<string, Record<string, string>>
+  >();
+  const tagMembers = (rs: RecordRow[], keys: SourceKey[]) => {
+    if (correspondences.length === 0) return;
+    const m = unifiedMembersForSources(correspondences, keys, catalog);
+    for (const r of rs) membersByRecord.set(r, m);
+  };
+  tagMembers(records, effKeysOf(displayConfig.sources));
+  tagMembers(extraFetched, effKeysOf(extraSources));
+  tagMembers(topUp, effKeysOf(covered));
   const extraRecords = dedupeById(extraFetched, topUp);
 
   // Campo unificado: resolve o MEMBRO da fonte do registro (espelha o coalesce
   // que o RPC monta); fonte sem membro → undefined (fica fora do bucket/soma).
-  const resolveRef = (field: string, r: RecordRow): string | null =>
-    field.startsWith("unified:")
-      ? unifiedMemberRef(
-          available.find((a) => a.field === field)?.unifiedMembers,
-          r.record_type
-        )
-      : field;
+  const resolveRef = (field: string, r: RecordRow): string | null => {
+    if (!field.startsWith("unified:")) return field;
+    const tagged = membersByRecord.get(r)?.[field.slice(8)];
+    if (tagged) return tagged[r.record_type] ?? null;
+    return unifiedMemberRef(
+      available.find((a) => a.field === field)?.unifiedMembers,
+      r.record_type
+    );
+  };
   const rawValue = (field: string, r: RecordRow): unknown => {
     const ref = resolveRef(field, r);
     if (!ref) return undefined;
@@ -1546,7 +1578,54 @@ async function runWidgetByPeriod(
     }
     return v;
   };
-  const basisFromRecords = (rs: RecordRow[]): BasisValues => {
+  // Operando com ESCOPO (`agg:…@<fonte>`, 09/12/2026): como a auxiliar do
+  // caminho RPC (scopedAuxInputs), roda uma busca SÓ da fonte do escopo, com o
+  // período pela data DELA, e cada registro cai no grupo pela data DELA —
+  // nunca pela data da Base que o trouxe na exibição/perna. Sem isso,
+  // `[Contagem de registros · SALs]` contava os SALs pela data da Base Leads.
+  // "individual" segue no próprio registro (grupo = 1 registro).
+  const scopeKeys = [
+    ...new Set(
+      calcBasisKeys
+        .map((k) => parseCondBasisKey(k)?.scope)
+        .filter((x): x is string => !!x)
+    ),
+  ];
+  const scopedByGroup = new Map<string, Map<string, RecordRow[]> | null>();
+  if (fn !== "individual" && scopeKeys.length > 0) {
+    await Promise.all(
+      scopeKeys.map(async (scope) => {
+        try {
+          const rs = await runRecordList(
+            supabase,
+            {
+              ...config,
+              sources: [scope],
+              metrics: [],
+              settings: { ...config.settings, limit: undefined },
+            },
+            scopedAuxPeriod(period, scope, catalog),
+            available,
+            catalog
+          );
+          tagMembers(rs, [scope]);
+          const byGroup = new Map<string, RecordRow[]>();
+          for (const r of rs) {
+            const gkey = groupKeyOf(dims.map((d) => dimValue(d, r)));
+            if (!groups.has(gkey)) continue;
+            const list = byGroup.get(gkey) ?? [];
+            list.push(r);
+            byGroup.set(gkey, list);
+          }
+          scopedByGroup.set(scope, byGroup);
+        } catch {
+          scopedByGroup.set(scope, null);
+        }
+      })
+    );
+  }
+
+  const basisFromRecords = (rs: RecordRow[], gkey?: string): BasisValues => {
     const out: BasisValues = {};
     for (const key of calcBasisKeys) {
       // Base manual (0142): não há registro a que atribuir o número — este
@@ -1556,11 +1635,22 @@ async function runWidgetByPeriod(
       // Chave condicional (SOMASE/CONT.SE/MÉDIASE): restringe os registros do
       // grupo às condições e reusa a mesma lógica de contagem/soma/moeda.
       const cond = parseCondBasisKey(key);
+      // Escopo com busca própria: o universo é a busca DO escopo neste grupo
+      // (falha da busca ⇒ operando ausente, "—").
+      const scoped =
+        cond?.scope && gkey != null && scopedByGroup.has(cond.scope)
+          ? scopedByGroup.get(cond.scope)
+          : undefined;
+      if (scoped === null) {
+        out[key] = null;
+        continue;
+      }
+      const universe = scoped ? (scoped.get(gkey!) ?? []) : rs;
       const recs = cond
-        ? rs.filter((r) =>
+        ? universe.filter((r) =>
             recordMatchesConds((ref) => condRawValue(ref, r), cond.conds)
           )
-        : rs;
+        : universe;
       const bm = cond ? cond.metric : basisMetric(key);
       if (bm.agg === "count") {
         out[key] =
@@ -1598,7 +1688,8 @@ async function runWidgetByPeriod(
     dims.forEach((d, di) => {
       row[`dim_${di + 1}`] = g.dv[di].label;
     });
-    const basis = calcResolved.size > 0 ? basisFromRecords(g.records) : null;
+    const basis =
+      calcResolved.size > 0 ? basisFromRecords(g.records, g.key) : null;
     if (basis) row.__calcOps = basis;
     const money: Record<string, MoneyBreakdown> = {};
     // Escopo de uma PERNA neste grupo: registros do grupo + extras do grupo,
@@ -1610,7 +1701,21 @@ async function runWidgetByPeriod(
       const rts = new Set(leg.sources.map((s) => recordTypeOf(s, catalog)));
       const extras =
         fn === "individual" ? [] : (extrasByGroup.get(g.key) ?? []);
-      return [...g.records, ...extras].filter((r) => rts.has(r.record_type));
+      // record_type que a perna busca por FORA (fonte extra) vem SÓ dos
+      // extras: o mesmo lead exibido pela sub e trazido pela pai na perna
+      // contaria duas vezes (09/12/2026).
+      const fromExtras =
+        fn === "individual"
+          ? new Set<string>()
+          : new Set(
+              leg.sources
+                .filter((s) => extraSources.includes(s))
+                .map((s) => recordTypeOf(s, catalog))
+            );
+      return [
+        ...g.records.filter((r) => !fromExtras.has(r.record_type)),
+        ...extras,
+      ].filter((r) => rts.has(r.record_type));
     };
     const calcOpsBy: NonNullable<WidgetRow["__calcOpsBy"]> = {};
     config.metrics.forEach((m, mi) => {
@@ -1620,7 +1725,7 @@ async function runWidgetByPeriod(
         // Métrica de perna: escopo próprio; fetch extra indisponível → null.
         const scope = extraOk ? legScope(leg) : null;
         if (rc) {
-          const legBasis = scope ? basisFromRecords(scope) : {};
+          const legBasis = scope ? basisFromRecords(scope, g.key) : {};
           calcOpsBy[`metric_${mi + 1}`] = legBasis;
           row[`metric_${mi + 1}`] =
             rc.formula && scope
@@ -1955,7 +2060,9 @@ export async function runWidget(
       fieldByKey,
       rates,
       conversionPeriod,
-      catalog
+      catalog,
+      correspondences,
+      effKeysOf
     );
   }
 
