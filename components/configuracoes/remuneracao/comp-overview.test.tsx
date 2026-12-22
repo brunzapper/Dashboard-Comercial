@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+// Versão: 1.6 | Data: 22/12/2026
+// v1.6: botão "Registros" em cada cartão, com quantos fogem do padrão — e nada
+// disso no que é impresso.
 // Versão: 1.5 | Data: 17/08/2026
 // v1.5: a engrenagem virou "quem RECEBE" — rádio do bloco principal + checkbox
 // "somar no principal" (o do principal desabilitado), gravando {into, folded}.
@@ -50,6 +53,9 @@ vi.mock("@/app/(app)/operacao/remuneracao/detail-actions", () => ({
     planName: "Plano A",
     memberLabel: "Ana",
     apuracaoShifted: false,
+    apurado: "2026-08",
+    factors: [{ id: "reunioes", label: "Reuniões", adjusted: 0 }],
+    vigencia: null,
     detail: {
       factorId: "reunioes",
       label: "Reuniões",
@@ -58,7 +64,7 @@ vi.mock("@/app/(app)/operacao/remuneracao/detail-actions", () => ({
       payoutFormula: null,
       commissions: [],
       listedForCompare: 2,
-      excludedIds: [],
+      manual: [],
       warnings: [],
       operands: [
         {
@@ -70,6 +76,7 @@ vi.mock("@/app/(app)/operacao/remuneracao/detail-actions", () => ({
           total: 2,
           truncated: false,
           excludedCount: 0,
+          countedTotal: 2,
           mergedFrom: [],
           sumParts: [],
           warnings: [],
@@ -96,6 +103,10 @@ vi.mock("@/app/(app)/operacao/remuneracao/detail-actions", () => ({
     byFactor: {} as Record<string, { into: string; folded: string[] }>,
   })),
   saveDetailGrouping: vi.fn(async () => ({ ok: true })),
+}));
+// A tela de registros (aberta pelo cartão) grava por esta action.
+vi.mock("@/app/(app)/operacao/remuneracao/actions", () => ({
+  saveRecordRoutes: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock("@/app/(app)/operacao/remuneracao/sheets-actions", () => ({
   createSheetExportTicket: vi.fn(async () => ({
@@ -225,6 +236,17 @@ function renderOverview(sheetsWebappUrl: string | null = null) {
       ]}
       targetsByPlan={{ pB: { r_bruno: { vendas: 100000 } } }}
       targetRatesByPlan={{}}
+      recordMoves={[
+        // Ana levou um registro de agosto (Plano A) para setembro.
+        {
+          planId: "pA",
+          memberId: "r_ana",
+          factorId: "reunioes",
+          recordId: "00000000-0000-4000-8000-00000000000a",
+          from: "2026-08",
+          to: "2026-09",
+        },
+      ]}
       responsibles={[
         { id: "r_ana", label: "Ana" },
         { id: "r_bruno", label: "Bruno" },
@@ -385,6 +407,40 @@ describe("CompOverview", () => {
     expect(arg).toMatchObject({ year: 2026, month: 8 });
     expect(arg.planId).toBeTruthy();
     expect(arg.memberId).toBeTruthy();
+  });
+
+  it("botão Registros em cada cartão, com quantos fogem do padrão", async () => {
+    const { loadCompFactorDetail } = await import(
+      "@/app/(app)/operacao/remuneracao/detail-actions"
+    );
+    vi.mocked(loadCompFactorDetail).mockClear();
+    renderOverview();
+    expect(bodyText()).toContain("Todo registro conta por padrão.");
+    // Um por cartão com lançamento (quem não tem vê só o aviso de recalcular);
+    // só a Ana, no Plano A, tem ajuste.
+    expect(
+      screen
+        .getAllByRole("button", { name: /^Registros de/ })
+        .map((b) => b.getAttribute("aria-label"))
+    ).toEqual(["Registros de Ana: 1 ajuste", "Registros de Bruno"]);
+    const daAna = screen.getByRole("button", { name: "Registros de Ana: 1 ajuste" });
+    fireEvent.click(daAna);
+    await waitFor(() => expect(loadCompFactorDetail).toHaveBeenCalled());
+    expect(vi.mocked(loadCompFactorDetail).mock.calls[0][0]).toMatchObject({
+      planId: "pA",
+      memberId: "r_ana",
+      factorId: "reunioes",
+    });
+  });
+
+  it("o PDF não leva o botão nem a frase do caminho", () => {
+    renderOverview();
+    fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
+    const impresso = document.querySelector("[data-print-root]") as HTMLElement;
+    expect(impresso.textContent).toContain("Plano A");
+    expect(impresso.querySelector("button")).toBeNull();
+    expect(impresso.textContent).not.toContain("Todo registro conta por padrão");
+    window.dispatchEvent(new Event("afterprint"));
   });
 
   it("engrenagem: marcar 'somar' manda o dobrado para o bloco PRINCIPAL", async () => {

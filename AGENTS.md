@@ -1607,14 +1607,25 @@ This version has breaking changes — APIs, conventions, and file structure may 
   (`listFilterFieldSupported`, exportado de `record-list.ts` ao lado do
   `filterColumn` que o descarta) e operando que agrega `unified:`/`match:`
   (sem Σ, `DETAIL_UNSUPPORTED_FIELD_NOTE`). Consulta sempre pelo client RLS do
-  usuário — NUNCA service role. **Registros DESMARCADOS (27/11/2026):** a lista
-  vive no LANÇAMENTO, POR INDICADOR (`inputs.excluded[factorId]` — sai SÓ
-  daquele; a chave `EXCLUDED_ALL_KEY` "*" é legado que vale para todos e o
-  save a desfaz), escrita SÓ
-  por `saveExcludedRecords` (grava + recalcula o membro), e vira `id neq` no
-  recorte do engine por `excludedRecordFilters` (RPCs intocados); a listagem
-  NÃO a aplica (é ela que permite remarcar) — linha `excluded` fica fora do Σ
-  e o painel grava a partir de `excludedIds`, nunca só do que está na tela.
+  usuário — NUNCA service role. **Em que mês cada registro conta (27/11/2026;
+  outro mês em 22/12/2026):** por padrão, no mês da data dele; a exceção vive no
+  LANÇAMENTO, POR INDICADOR — `inputs.excluded[factorId]` (não conta; a chave
+  `EXCLUDED_ALL_KEY` "*" é legado que vale para todos e o save a desfaz) e
+  `inputs.moved[factorId]` (`{ id: "AAAA-MM" }`, no lançamento de ORIGEM; mês do
+  LANÇAMENTO, nunca o apurado). Regra ÚNICA em `lib/comp/record-routing.ts`:
+  registro levado conta SÓ no destino, então a janela do mês pula desmarcados,
+  levados E trazidos (`skipRecordFilters`, um `id neq` por registro) e os
+  trazidos entram UMA vez pelo id, com o mesmo recorte do indicador e sem mês,
+  como `extraLegs` do `runCalculatedWidget` — somadas na BASIS, nunca no valor
+  (RPCs intocados). Não os pular contaria em dobro quem teve a data corrigida.
+  Falha ao ler os movimentos (`loadRecordMoves`, de QUALQUER mês do plano)
+  ABORTA o recompute. Escrita SÓ por `saveRecordRoutes` → `saveRecordRouting`
+  (`record-routing-save.ts`): recebe o DELTA, recalcula os meses AFETADOS que já
+  têm número e devolve `pending`/`republish` — a tela tem de dizê-los. Plano com
+  mais de um indicador PERGUNTA o alcance (nada pré-marcado). A listagem NÃO
+  esconde quem não conta (é ela que permite desfazer): `rowCounts` decide Σ e
+  contagem. Caminho à vista = `records-button.tsx` (grade e cards) — não volte a
+  escondê-lo no hover.
   **Indicador DERIVADO (27/11/2026):** `factor.realizedFrom = "indicators"` =
   realizado é conta sobre o realizado EFETIVO de outros indicadores de
   REGISTROS do plano (`comp:f:<id>:realizado`; catálogo ÚNICO
@@ -1622,7 +1633,8 @@ This version has breaking changes — APIs, conventions, and file structure may 
   `resolveDerivedRealized` — o engine NÃO o consulta. É a forma de "tudo
   menos X" (filtro `neq` derruba campo VAZIO). Origem null ⇒ derivado null
   (nunca 0). O derivado lê cada origem COMO ELE A VÊ — recorte da origem com
-  os desmarcados DO DERIVADO, `realized[derivedOriginKey(D, O)]` consultado
+  as escolhas (não conta/outro mês) DO DERIVADO,
+  `realized[derivedOriginKey(D, O)]` consultado
   pelo engine — então desmarcado/override de uma ORIGEM nunca vaza para o
   derivado (a venda desmarcada no Outbound não reaparece em Totais −
   Outbound). Derivado LINEAR (±origens, `linearOriginCoefficients`) lista os

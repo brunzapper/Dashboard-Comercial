@@ -1,3 +1,13 @@
+// Versão: 1.15 | Data: 22/12/2026
+// v1.15 (22/12/2026): CONTAR EM OUTRO MÊS (record-routing.ts). Cada linha diz
+// se conta aqui (`excluded`/`movedTo`) e de onde veio (`movedFrom`): os levados
+// para outro mês seguem listados no mês de origem, fora da conta — é ali que se
+// desfaz —, e os trazidos entram na lista buscados pelo id, com o mesmo recorte
+// do cálculo. Um trazido que não casa mais as condições do indicador vira aviso
+// (detailBroughtMissingNote) em vez de sumir calado. `countedTotal` é a
+// contagem que CONTA; `excludedIds` saiu (a gravação virou delta). O painel
+// ainda recebe os indicadores do plano, a vigência, o mês apurado e os valores
+// digitados à mão — para não depender de quem o abriu.
 // Versão: 1.14 | Data: 28/11/2026
 // v1.14: desmarcados POR INDICADOR de novo; no derivado, as linhas saem das
 // origens pela composição (valor cru) e a marcação é a do PRÓPRIO derivado.
@@ -70,6 +80,7 @@ import {
   DETAIL_DROPPED_FILTER_NOTE,
   DETAIL_UNSUPPORTED_FIELD_NOTE,
   detailAggNote,
+  detailBroughtMissingNote,
   detailMergedAggNote,
   detailCreditNote,
   detailDerivedLabel,
@@ -146,13 +157,13 @@ import {
   explicitMemberIds,
   monthPeriod,
   derivedSourceFactorIds,
-  excludedRecordIds,
   isDerivedFactor,
   linearOriginCoefficients,
   parseCompEntryInputs,
   parseCompPlanConfig,
   planCoversMonth,
   roundMoney,
+  ymKey,
   type CompBreakdown,
   type CompCommissionBlock,
   type CompCommissionBlockBreakdown,
@@ -161,7 +172,20 @@ import {
   type CompFactor,
   type CompFactorGrouping,
   type CompPlanConfig,
+  type CompPlanVigencia,
 } from "./model";
+import {
+  adjustedRecordIds,
+  anyMonthPeriod,
+  factorRoute,
+  loadRecordMoves,
+  movesByMember,
+  onlyRecordsFilter,
+  routeIncludeIds,
+  rowCounts,
+  type FactorRoute,
+  type RecordMove,
+} from "./record-routing";
 
 /** Registros listados por fator (janela; acima disso a lista é truncada com nota). */
 export const MAX_DETAIL_ROWS_PER_FACTOR = 200;
@@ -211,6 +235,13 @@ export interface CompDetailRecordRow {
    * fora do Σ e sem "Vale".
    */
   excluded: boolean;
+  /**
+   * "AAAA-MM" do mês em que ele conta, quando foi levado daqui para outro.
+   * Como o desmarcado: listado, mas fora da conta deste mês (`rowCounts`).
+   */
+  movedTo: string | null;
+  /** "AAAA-MM" de onde ele veio, quando foi trazido para este mês. */
+  movedFrom: string | null;
 }
 
 /** Um degrau da escada de faixas, pronto para exibição. */
@@ -272,6 +303,12 @@ export interface CompDetailOperand {
   /** Quantos dos registros LISTADOS estão desmarcados (fora do cálculo). */
   excludedCount: number;
   /**
+   * Quantos registros do recorte CONTAM neste mês (sem os desmarcados e os
+   * levados para outro). null = não dá para saber: lista truncada com registros
+   * fora da conta, que podem estar além da janela.
+   */
+  countedTotal: number | null;
+  /**
    * Rótulos dos operandos DOBRADOS neste bloco (engrenagem). Vazio = bloco de
    * um operando só. É o sinal de fusão para os consumidores — antes eles
    * comparavam o label com "Somados", que quebra assim que o rótulo muda.
@@ -305,11 +342,11 @@ export interface CompDetailFactor {
    */
   listedForCompare: number | null;
   /**
-   * Lista COMPLETA de registros desmarcados do fator no lançamento — inclusive
-   * os fora da janela listada. O painel parte dela ao gravar, senão salvar
-   * apagaria em silêncio os desmarcados que não estão na tela.
+   * O que foi DIGITADO à mão neste lançamento e vale mais que a conta deste
+   * indicador ("Realizado", "Total do mês"…). Enquanto existir, mexer nos
+   * registros pode não mudar o que a pessoa recebe — a tela precisa dizer.
    */
-  excludedIds: string[];
+  manual: string[];
   warnings: string[];
 }
 
@@ -343,6 +380,8 @@ export interface DetailPlan {
   period: DashboardPeriod;
   targetRates: Record<string, number | null>;
   entryByMember: Map<string, CompEntryRow>;
+  /** Registros que contam em outro mês (de QUALQUER lançamento do plano). */
+  movesByMember: Map<string, RecordMove[]>;
   targetsByMember: Map<string, Record<string, number | null>>;
   /**
    * Membros CONFIGURADOS do plano (memberIds ∪ operações resolvidas), ou null
@@ -387,8 +426,17 @@ export async function loadCompDetailContext(
     month: number;
     memberIds: string[];
     planIds?: string[];
+    /**
+     * Aceita plano DESLIGADO. O painel abre sobre a grade, que mostra o plano
+     * esteja ele ativo ou não (cópia nasce desligada para ser conferida antes);
+     * o export segue só com os ativos.
+     */
+    includeInactive?: boolean;
   }
 ): Promise<CompDetailContext> {
+  const plansQuery = supabase
+    .from("comp_plans")
+    .select("id, name, active, base_amount_default, config");
   const [sources, correspondences, fieldsRes, rates, canon, respRes, plansRes] =
     await Promise.all([
       loadSources(supabase, opts.orgId),
@@ -403,10 +451,7 @@ export async function loadCompDetailContext(
       // TODOS os responsáveis (apelidos/inativos inclusos): o memberFilterFor
       // casa por CONJUNTO de nomes do grupo canônico.
       supabase.from("responsibles").select("id, display_name"),
-      supabase
-        .from("comp_plans")
-        .select("id, name, active, base_amount_default, config")
-        .eq("active", true),
+      opts.includeInactive ? plansQuery : plansQuery.eq("active", true),
     ]);
 
   const allFields = (fieldsRes.data ?? []) as FieldDefinition[];
@@ -428,19 +473,20 @@ export async function loadCompDetailContext(
     // Vigência: o detalhamento do mês só considera planos que o cobrem.
     .filter((p) => planCoversMonth(p.config, opts.year, opts.month));
 
-  const entriesRes = parsed.length
-    ? await supabase
-        .from("comp_entries")
-        .select(
-          "id, plan_id, responsible_id, base_amount, inputs, computed, total, mirror_record_id, published_at"
-        )
-        .in(
-          "plan_id",
-          parsed.map((p) => p.row.id)
-        )
-        .eq("period_year", opts.year)
-        .eq("period_month", opts.month)
-    : { data: [] };
+  const planIds = parsed.map((p) => p.row.id);
+  const [entriesRes, moves] = await Promise.all([
+    parsed.length
+      ? supabase
+          .from("comp_entries")
+          .select(
+            "id, plan_id, responsible_id, base_amount, inputs, computed, total, mirror_record_id, published_at"
+          )
+          .in("plan_id", planIds)
+          .eq("period_year", opts.year)
+          .eq("period_month", opts.month)
+      : Promise.resolve({ data: [] as unknown[] }),
+    loadRecordMoves(supabase, { planIds, memberIds: opts.memberIds }),
+  ]);
   const entries = (entriesRes.data ?? []) as (CompEntryRow & {
     plan_id: string;
   })[];
@@ -480,6 +526,7 @@ export async function loadCompDetailContext(
         period,
         targetRates: resolveTargetRates(config, rates, yearQuarterOf(period.to)),
         entryByMember,
+        movesByMember: movesByMember(moves.filter((m) => m.planId === row.id)),
         targetsByMember,
         memberIds: explicit === null ? null : new Set(explicit),
       };
@@ -778,6 +825,21 @@ function scopedSourcesOf(
   );
 }
 
+/** O que foge do padrão num indicador, visto do mês do contexto. */
+function routeFor(
+  ctx: CompDetailContext,
+  plan: DetailPlan,
+  memberId: string,
+  factorId: string
+): FactorRoute {
+  return factorRoute({
+    inputs: parseCompEntryInputs(plan.entryByMember.get(memberId)?.inputs),
+    moves: plan.movesByMember.get(memberId) ?? [],
+    factorId,
+    ym: ymKey(ctx.year, ctx.month),
+  });
+}
+
 function planStatement(plan: DetailPlan, memberId: string, label: string) {
   const entry = plan.entryByMember.get(memberId) ?? null;
   if (!entry) return null;
@@ -800,8 +862,10 @@ function toDetailRow(
   period: DashboardPeriod,
   // R$ por unidade do realizado; null = relação não linear (nada de inventar).
   perUnit: number | null,
-  excluded: boolean
+  route: FactorRoute
 ): CompDetailRecordRow {
+  const excluded = route.excluded.has(record.id);
+  const movedTo = route.movedOut.get(record.id) ?? null;
   const root = ctx.rootByRecordType.get(record.record_type);
   const dateRef =
     (root && period.fieldBySource?.[root.key]) ?? period.field ?? "closed_at";
@@ -822,7 +886,9 @@ function toDetailRow(
     stage: recordCellValue(record, "stage", ctx.allFields, labels),
     value: Number.isFinite(numeric) ? numeric : null,
     contribution:
-      !excluded && perUnit != null && Number.isFinite(numeric)
+      rowCounts({ excluded, movedTo }) &&
+      perUnit != null &&
+      Number.isFinite(numeric)
         ? roundMoney(perUnit * numeric)
         : null,
     // recordColumnValue (não recordCellValue): resolve também `unified:` e
@@ -840,7 +906,45 @@ function toDetailRow(
     // Preenchido só no colapso de bloco fundido (collapseRowsByRecord).
     parts: [],
     excluded,
+    movedTo,
+    movedFrom: route.movedIn.get(record.id) ?? null,
   };
+}
+
+/** Ids por consulta: a lista vai na URL do GET do PostgREST. */
+const BROUGHT_IDS_CHUNK = 100;
+
+/**
+ * Registros trazidos de OUTRO mês: a janela de datas não os alcança, então são
+ * buscados pelo id — com o MESMO recorte do operando (condições do indicador e
+ * da pessoa), porque é assim que o cálculo os conta. Quem não atende mais às
+ * condições não volta daqui, como não entra na conta.
+ */
+async function loadBroughtRecords(
+  supabase: SupabaseClient,
+  ctx: CompDetailContext,
+  configs: WidgetConfig[],
+  period: DashboardPeriod,
+  ids: string[]
+): Promise<RecordRow[]> {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += BROUGHT_IDS_CHUNK)
+    chunks.push(ids.slice(i, i + BROUGHT_IDS_CHUNK));
+  const windows = await Promise.all(
+    configs.flatMap((config) =>
+      chunks.map((chunk) =>
+        runRecordListWindow(
+          supabase,
+          { ...config, filters: [...config.filters, onlyRecordsFilter(chunk)] },
+          anyMonthPeriod(period),
+          ctx.available,
+          ctx.sources,
+          { offset: 0, maxRows: chunk.length }
+        )
+      )
+    )
+  );
+  return windows.flatMap((w) => w.rows);
 }
 
 /** Registros de UM operando (janela + contagem exata do recorte). */
@@ -853,7 +957,7 @@ async function loadOperandRecords(
   rowBudget: number,
   memberId: string,
   perUnit: number | null,
-  excluded: ReadonlySet<string>
+  route: FactorRoute
 ): Promise<CompDetailOperand> {
   const valueLabel = operand.field === "*" ? "Registros" : operand.fieldLabel;
   const query = operandRecordQuery(ctx, plan, factor, operand, memberId);
@@ -867,6 +971,7 @@ async function loadOperandRecords(
       total: 0,
       truncated: false,
       excludedCount: 0,
+      countedTotal: 0,
       mergedFrom: [],
       sumParts: [],
       warnings: [query.error],
@@ -884,19 +989,41 @@ async function loadOperandRecords(
       })
     )
   );
-  const rows = windows.flatMap((w) => w.rows);
-  const total = windows.reduce((a, w) => a + w.total, 0);
-  const kept = rows.slice(0, maxRows);
-  // A listagem NÃO aplica os desmarcados (senão não daria para remarcá-los):
-  // eles vêm na lista, marcados, e saem só do Σ.
+  const own = windows.flatMap((w) => w.rows);
+  // Os trazidos vêm PRIMEIRO: são a exceção que a pessoa quer conferir, e não
+  // podem ser o pedaço cortado de uma lista longa. Quem já está na janela (a
+  // data foi corrigida para dentro do mês) não se repete.
+  const ownIds = new Set(own.map((r) => r.id));
+  const broughtIds = [...route.movedIn.keys()].filter((id) => !ownIds.has(id));
+  const brought =
+    broughtIds.length > 0
+      ? await loadBroughtRecords(
+          supabase,
+          ctx,
+          query.configs,
+          query.period,
+          broughtIds
+        )
+      : [];
+  const total = windows.reduce((a, w) => a + w.total, 0) + brought.length;
+  const kept = [...brought, ...own].slice(0, maxRows);
+  // A listagem NÃO tira os desmarcados nem os levados para outro mês (senão não
+  // daria para desfazer): eles vêm na lista, marcados, e saem só da conta.
   const detailRows = kept.map((r) =>
-    toDetailRow(r, ctx, operand, ctx.fkLabels, query.period, perUnit, excluded.has(r.id))
+    toDetailRow(r, ctx, operand, ctx.fkLabels, query.period, perUnit, route)
   );
   // Campo que o modo lista não sabe resolver (unified:/match:) não vira Σ — um
   // número ali seria pior que a ausência dele.
   const summable =
     operand.field === "*" || listFilterFieldSupported(operand.field);
   const truncated = total > kept.length;
+  const counted = detailRows.filter(rowCounts);
+  // Lista cortada com registros fora da conta: parte deles pode estar além da
+  // janela, e descontar só os visíveis daria uma contagem errada.
+  const countedTotal =
+    truncated && (route.excluded.size > 0 || route.movedOut.size > 0)
+      ? null
+      : total - (detailRows.length - counted.length);
 
   const warnings = [...query.warnings];
   if (truncated) warnings.push(detailTruncatedNote(kept.length, total));
@@ -904,15 +1031,16 @@ async function loadOperandRecords(
   return {
     label: operand.label,
     valueLabel,
-    aggNote: detailAggNote(operand.label, total),
+    aggNote: detailAggNote(operand.label, countedTotal ?? total),
     rows: detailRows,
     listedSum:
       summable && !truncated
-        ? detailRows.reduce((a, r) => a + (r.excluded ? 0 : (r.value ?? 0)), 0)
+        ? counted.reduce((a, r) => a + (r.value ?? 0), 0)
         : null,
     total,
     truncated,
     excludedCount: detailRows.filter((r) => r.excluded).length,
+    countedTotal,
     mergedFrom: [],
     sumParts: [],
     warnings,
@@ -1005,7 +1133,7 @@ function mergeOperandBlocks(
     if (!operandSums(p.operand)) {
       parcelas.push({
         label: p.block.label,
-        value: p.block.total - p.block.excludedCount,
+        value: p.block.countedTotal ?? p.block.total,
         money: false,
       });
       continue;
@@ -1030,6 +1158,7 @@ function mergeOperandBlocks(
     parts.map((p) => ({ label: p.block.valueLabel, rows: p.block.rows }))
   );
   const truncated = parts.some((p) => p.block.truncated);
+  const counted = rows.filter(rowCounts).length;
 
   return {
     label: principal.block.label,
@@ -1039,13 +1168,14 @@ function mergeOperandBlocks(
       dobrados.map((p) => p.block.label),
       // Com lista truncada não dá para saber o distinto do recorte INTEIRO —
       // aí fica a soma das partes e o aviso de truncamento explica a lista.
-      truncated ? total : rows.length
+      truncated ? total : counted
     ),
     rows,
     listedSum: somavel ? parcelas.reduce((a, x) => a + x.value, 0) : null,
     total: truncated ? total : rows.length,
     truncated,
     excludedCount: rows.filter((r) => r.excluded).length,
+    countedTotal: truncated ? null : counted,
     mergedFrom: dobrados.map((p) => p.block.label),
     sumParts: somavel ? [] : parcelas,
     warnings: [...new Set(parts.flatMap((p) => p.block.warnings))],
@@ -1129,17 +1259,16 @@ export async function loadFactorRecords(
   factor: CompFactor,
   memberId: string,
   breakdown: CompBreakdown | null,
-  rowBudget = MAX_DETAIL_ROWS_PER_FACTOR
+  rowBudget = MAX_DETAIL_ROWS_PER_FACTOR,
+  /**
+   * Indicador cuja rota (desmarcados e registros de outro mês) vale nesta
+   * lista. O derivado lê cada ORIGEM com a rota dele — como no cálculo.
+   */
+  routedBy = factor.id
 ): Promise<CompDetailFactor> {
   const fb = breakdown?.byFactor[factor.id] ?? null;
   const operands = factorOperands(ctx, factor);
-  // Desmarcados DESTE indicador (v2.4 do model).
-  const excludedIds = new Set(
-    excludedRecordIds(
-      parseCompEntryInputs(plan.entryByMember.get(memberId)?.inputs),
-      factor.id
-    )
-  );
+  const route = routeFor(ctx, plan, memberId, routedBy);
 
   // ---- Memória de cálculo (o "como isso vira dinheiro") ----
   const roles = commissionRolesOf(plan.config, factor.id);
@@ -1178,7 +1307,7 @@ export async function loadFactorRecords(
     realized: fb?.realized ?? null,
     payoutFormula,
     commissions,
-    excludedIds: [...excludedIds],
+    manual: manualOverrides(factor.id, breakdown),
     warnings:
       isDerivedFactor(factor) && !linearOriginCoefficients(factor)
       ? [
@@ -1204,7 +1333,7 @@ export async function loadFactorRecords(
         breakdown,
         rowBudget,
         uv?.perUnit ?? null,
-        excludedIds
+        route
       )),
     };
   }
@@ -1231,7 +1360,7 @@ export async function loadFactorRecords(
         perOperand,
         memberId,
         uv?.perUnit ?? null,
-        excludedIds
+        route
       )
     );
   }
@@ -1258,12 +1387,22 @@ export async function loadFactorRecords(
   const comLinhas = blocks.filter((b) => b.rows.length > 0);
   const descartados = blocks.filter((b) => b.rows.length === 0);
   const visiveis = comLinhas.length > 0 ? comLinhas : [];
+  // Trazido que não entrou em operando nenhum: aqui só quem é dono da rota
+  // avisa (na leitura de uma origem pelo derivado, faltar numa delas é normal).
+  const faltando =
+    routedBy === factor.id
+      ? broughtMissing(
+          route,
+          [...byKey.values()].flatMap((b) => b.rows)
+        )
+      : [];
 
   return {
     ...base,
     warnings: [
       ...base.warnings,
       ...new Set(descartados.flatMap((b) => b.warnings)),
+      ...faltando,
     ],
     operands: visiveis,
     // A conferência exige um operando puro E nenhuma fusão em jogo.
@@ -1272,6 +1411,31 @@ export async function loadFactorRecords(
         ? comparableQuantity(ctx, factor, operands, visiveis)
         : null,
   };
+}
+
+/** O que está digitado à mão e vence a conta deste indicador no lançamento. */
+function manualOverrides(
+  factorId: string,
+  breakdown: CompBreakdown | null
+): string[] {
+  const over = breakdown?.byFactor[factorId]?.overridden;
+  return [
+    ...(over?.realized ? ["Realizado"] : []),
+    ...(over?.attainmentPct ? ["Atingimento"] : []),
+    ...(over?.payout ? ["Valor"] : []),
+    ...(breakdown?.commission?.overridden ? ["Comissão"] : []),
+    ...(breakdown?.totalOverridden ? ["Total do mês"] : []),
+  ];
+}
+
+/** Aviso dos trazidos que não apareceram em lista nenhuma; vazio = todos vieram. */
+function broughtMissing(
+  route: FactorRoute,
+  rows: { id: string }[]
+): string[] {
+  const listed = new Set(rows.map((r) => r.id));
+  const missing = routeIncludeIds(route).filter((id) => !listed.has(id));
+  return missing.length > 0 ? [detailBroughtMissingNote(missing.length)] : [];
 }
 
 /**
@@ -1291,7 +1455,7 @@ async function derivedRecords(
   breakdown: CompBreakdown | null,
   rowBudget: number,
   perUnit: number | null,
-  excludedIds: ReadonlySet<string>
+  route: FactorRoute
 ): Promise<Pick<CompDetailFactor, "operands" | "listedForCompare" | "warnings">> {
   const parts: { label: string; coef: number }[] = [];
   const net = new Map<string, CompDetailRecordRow>();
@@ -1313,7 +1477,8 @@ async function derivedRecords(
       origin,
       memberId,
       breakdown,
-      rowBudget
+      rowBudget,
+      factor.id
     );
     if (od.listedForCompare == null) comparable = false;
     for (const w of od.warnings) warnings.add(w);
@@ -1322,21 +1487,16 @@ async function derivedRecords(
       if (!valueLabel) valueLabel = op.valueLabel;
       for (const r of op.rows) {
         const add = coef * (r.value ?? 0);
-        // Composição pelo valor CRU (desmarcado na origem segue contando
-        // aqui); a marcação é a do PRÓPRIO derivado.
+        // Composição pelo valor CRU; a marcação da linha já é a do PRÓPRIO
+        // derivado (a origem foi lida com a rota dele).
         const cur = net.get(r.id);
         if (cur) cur.value = (cur.value ?? 0) + add;
-        else
-          net.set(r.id, {
-            ...r,
-            value: add,
-            parts: [],
-            contribution: null,
-            excluded: excludedIds.has(r.id),
-          });
+        else net.set(r.id, { ...r, value: add, parts: [], contribution: null });
       }
     }
   }
+  if (!truncated)
+    for (const w of broughtMissing(route, [...net.values()])) warnings.add(w);
   const rows = [...net.values()]
     .filter((r) => Math.abs(r.value ?? 0) >= 0.005)
     .map((r) => {
@@ -1346,23 +1506,23 @@ async function derivedRecords(
         value,
         valueText: "",
         contribution:
-          !r.excluded && perUnit != null ? roundMoney(perUnit * value) : null,
+          rowCounts(r) && perUnit != null ? roundMoney(perUnit * value) : null,
       };
     });
   if (rows.length === 0) return { operands: [], listedForCompare: null, warnings: [...warnings] };
-  const listedSum = roundMoney(
-    rows.reduce((a, r) => a + (r.excluded ? 0 : (r.value ?? 0)), 0)
-  );
+  const counted = rows.filter(rowCounts);
+  const listedSum = roundMoney(counted.reduce((a, r) => a + (r.value ?? 0), 0));
   const label = detailDerivedLabel(parts);
   const block: CompDetailOperand = {
     label,
     valueLabel: valueLabel || factor.label,
-    aggNote: detailAggNote(label, rows.length),
+    aggNote: detailAggNote(label, counted.length),
     rows,
     listedSum,
     total: rows.length,
     truncated,
     excludedCount: rows.filter((r) => r.excluded).length,
+    countedTotal: truncated ? null : counted.length,
     mergedFrom: [],
     sumParts: [],
     warnings: [],
@@ -1397,13 +1557,9 @@ function comparableQuantity(
   if (lowered.tokens.length !== 1 || lowered.tokens[0].kind !== "field")
     return null;
   const agg = effectiveAgg(operands[0].aggs);
-  // Contagem com desmarcados numa lista TRUNCADA: os desmarcados fora da janela
-  // não são conhecidos, e a subtração daria um número errado — melhor não
-  // confrontar.
-  if (agg === "count")
-    return blocks[0].truncated && blocks[0].excludedCount > 0
-      ? null
-      : blocks[0].total - blocks[0].excludedCount;
+  // null quando a lista truncada tem registros fora da conta (ver countedTotal):
+  // melhor não confrontar que acusar uma diferença que não existe.
+  if (agg === "count") return blocks[0].countedTotal;
   if (agg === "sum") return blocks[0].listedSum;
   return null; // média: o Σ das linhas não é o valor do operando
 }
@@ -1415,6 +1571,12 @@ export type FactorDetailResult =
       planName: string;
       memberLabel: string;
       apuracaoShifted: boolean;
+      /** Mês APURADO ("AAAA-MM") — difere do lançamento quando apuracaoShifted. */
+      apurado: string;
+      /** Indicadores do plano, com quantos registros fogem do padrão em cada um. */
+      factors: { id: string; label: string; adjusted: number }[];
+      /** Meses que o plano cobre: fora deles o registro não tem onde contar. */
+      vigencia: CompPlanVigencia | null;
     }
   | { ok: false; message: string };
 
@@ -1425,7 +1587,8 @@ export async function loadFactorDetail(
   opts: { planId: string; factorId: string; memberId: string; memberLabel: string }
 ): Promise<FactorDetailResult> {
   const plan = ctx.plans.find((p) => p.row.id === opts.planId);
-  if (!plan) return { ok: false, message: "Plano não encontrado ou inativo." };
+  if (!plan)
+    return { ok: false, message: "O plano não foi encontrado ou não vale neste mês." };
   const factor = plan.config.factors.find((f) => f.id === opts.factorId);
   if (!factor) return { ok: false, message: "Fator não encontrado no plano." };
 
@@ -1438,12 +1601,23 @@ export async function loadFactorDetail(
     opts.memberId,
     derived?.breakdown ?? null
   );
+  const inputs = parseCompEntryInputs(plan.entryByMember.get(opts.memberId)?.inputs);
+  const moves = plan.movesByMember.get(opts.memberId) ?? [];
+  const ym = ymKey(ctx.year, ctx.month);
+  const apurado = apuracaoRef(ctx.year, ctx.month, plan.config);
   return {
     ok: true,
     detail,
     planName: plan.row.name,
     memberLabel: opts.memberLabel,
     apuracaoShifted: plan.config.apuracao === "mes_anterior",
+    apurado: ymKey(apurado.year, apurado.month),
+    factors: plan.config.factors.map((f) => ({
+      id: f.id,
+      label: f.label,
+      adjusted: adjustedRecordIds({ inputs, moves, ym, factorIds: [f.id] }).size,
+    })),
+    vigencia: plan.config.vigencia ?? null,
   };
 }
 

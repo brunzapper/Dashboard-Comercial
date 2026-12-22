@@ -1,4 +1,6 @@
-<!-- Versão: 1.48 | Data: 11/10/2026 -->
+<!-- Versão: 1.49 | Data: 22/12/2026 -->
+<!-- v1.49 (22/12/2026): §4.7 — Remuneração: registro que não deve contar no
+     mês, ou que deve contar em outro. -->
 <!-- v1.48 (11/10/2026): §4.6 — Processos Inteligentes do Bitrix (0155):
      triagem "Novas bases de Sync", carga inicial, write-back e atividades;
      ligar as atividades dos LEADS (runbook enable-lead-activities.sql). -->
@@ -756,6 +758,34 @@ Ensure-only: nada já existente é sobrescrito. Runbook PÓS-geração:
    sozinho pelas dimensões). Os campos `ganho_sdr_*` criados à mão seguem
    intocados (viram material de widget; os planos calculam pelos blocos de
    comissão, dirigidos por meta).
+
+**Um registro não deve contar na remuneração do mês, ou deve contar em outro
+mês** (22/12/2026; só admin). Por padrão todo registro conta no mês da data
+dele. A exceção é por pessoa e por indicador:
+
+1. Operação → Remuneração, com o mês certo no seletor: vale a Visão geral ou a
+   aba Lançamentos do plano. Em plano que apura o mês anterior, os registros de
+   novembro estão na remuneração de DEZEMBRO — a tela diz isso na abertura.
+2. **Registros**, ao lado do nome da pessoa. A coluna "Conta em" diz onde cada
+   registro conta; clique nela para escolher outro mês ou "Não contar".
+   "Mudar todos" vale para os que estão na lista (a busca filtra).
+3. Com mais de um indicador no plano, diga se a escolha vale para todos ou só
+   para o que está aberto. Exemplo: com "Vendas Totais" e "Vendas Outbound",
+   tirar só do Outbound tira o pagamento do Outbound e mantém a venda no
+   atingimento de Totais.
+4. **Aplicar e recalcular**. Nada é gravado antes disso.
+
+O caminho inverso (um registro de outro mês que deve contar neste) é o botão
+**Trazer registro de outro mês**, na mesma tela: ele abre o mês anterior e já
+oferece o mês em que você estava.
+
+Depois de aplicar, a tela diz quais meses foram recalculados, quais ainda não
+têm cálculo (a escolha está guardada e entra no próximo Recalcular) e quais já
+estavam publicados: esses seguem com o valor antigo nos dashboards até
+**Publicar** de novo. Para desfazer, abra o mês de origem ou o de destino — o
+registro segue listado nos dois. Mês fora da vigência do plano não pode ser
+destino, e valor digitado à mão (ponto âmbar) vence os registros: mexer neles
+não muda o que foi digitado.
 
 **Usar a janela de períodos em NOVOS acompanhamentos** (receita curta —
 qualquer widget de barra/linha/tabela agregada com dimensão de data mensal,

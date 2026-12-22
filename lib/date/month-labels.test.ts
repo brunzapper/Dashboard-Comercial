@@ -1,7 +1,7 @@
-// Versão: 1.0 | Data: 31/07/2026
+// Versão: 1.1 | Data: 22/12/2026 (v1.1: monthKeyLabel)
 import { describe, expect, it } from "vitest";
 
-import { MONTH_LABELS, addMonths } from "@/lib/date/month-labels";
+import { MONTH_LABELS, addMonths, monthKeyLabel } from "@/lib/date/month-labels";
 
 describe("month-labels", () => {
   it("tem os 12 meses em pt-BR", () => {
@@ -16,5 +16,12 @@ describe("month-labels", () => {
     expect(addMonths(2026, 1, -1)).toEqual({ year: 2025, month: 12 });
     expect(addMonths(2026, 7, -19)).toEqual({ year: 2024, month: 12 });
     expect(addMonths(2026, 7, 0)).toEqual({ year: 2026, month: 7 });
+  });
+
+  it("monthKeyLabel escreve a chave por extenso; fora do formato, devolve como veio", () => {
+    expect(monthKeyLabel("2026-12")).toBe("Dezembro/2026");
+    expect(monthKeyLabel("2027-01")).toBe("Janeiro/2027");
+    expect(monthKeyLabel("2027-13")).toBe("2027-13");
+    expect(monthKeyLabel("ontem")).toBe("ontem");
   });
 });

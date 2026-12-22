@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+// Versão: 1.1 | Data: 22/12/2026 (v1.1: recordMoves; o seletor de mês, que virou
+// MonthGrid, segue navegando)
 // Versão: 1.0 | Data: 01/08/2026
 // Testes de navegação do manager — aba "geral" (Visão geral): pill PRIMEIRA e
 // selecionada no landing; a aba é expressa pela AUSÊNCIA de ?plano/?aba na
 // URL (clicar numa pill de plano vindo da geral emite ?plano SEM aba; clicar
 // em Visão geral emite URL sem plano/aba).
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CompPlanConfig } from "@/lib/comp/model";
@@ -29,6 +31,7 @@ vi.mock("@/app/(app)/operacao/remuneracao/actions", () => ({
   recomputeMonth: vi.fn(),
   saveEntryInputs: vi.fn(),
   saveTarget: vi.fn(),
+  saveRecordRoutes: vi.fn(),
 }));
 // O botão de Sheets (via comp-overview) importa actions server-only.
 vi.mock("@/app/(app)/operacao/remuneracao/sheets-actions", () => ({
@@ -37,7 +40,15 @@ vi.mock("@/app/(app)/operacao/remuneracao/sheets-actions", () => ({
 }));
 vi.mock("@/lib/feedback/notify", () => ({ notifyActionError: vi.fn() }));
 
+// O popover do seletor de mês (Radix) exige ResizeObserver, ausente no jsdom.
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
 beforeEach(() => {
+  if (!("ResizeObserver" in globalThis))
+    (globalThis as Record<string, unknown>).ResizeObserver = ResizeObserverStub;
   replace.mockClear();
 });
 
@@ -77,6 +88,7 @@ function renderManager(over: Partial<RemuneracaoManagerProps> = {}) {
       responsibles={[]}
       targets={{}}
       targetRates={{}}
+      recordMoves={[]}
       editorCatalog={null}
       overview={{ entries: [], targetsByPlan: {}, targetRatesByPlan: {} }}
       operations={[]}
@@ -115,5 +127,36 @@ describe("RemuneracaoManager — Visão geral", () => {
     expect(url).not.toContain("aba=");
     expect(url).toContain("ano=2026");
     expect(url).toContain("mes=8");
+  });
+});
+
+describe("RemuneracaoManager — seletor de mês", () => {
+  const abrir = () => fireEvent.click(screen.getByTitle("Escolher mês"));
+  // Dentro do popover: o botão que o abre também diz o mês em tela.
+  const mes = (name: string) =>
+    within(screen.getByRole("dialog")).getByRole("button", { name });
+
+  it("o mês em tela vem marcado; escolher outro navega na hora", () => {
+    renderManager();
+    abrir();
+    expect(mes("Agosto/2026")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(mes("Próximo ano"));
+    // O mesmo mês do ano seguinte não é o mês em tela.
+    expect(mes("Agosto/2027")).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(mes("Janeiro/2027"));
+    expect(replace).toHaveBeenCalledTimes(1);
+    const url = String(replace.mock.calls[0][0]);
+    expect(url).toContain("ano=2027");
+    expect(url).toContain("mes=1");
+  });
+
+  it("reabrir volta ao ano do mês em tela", () => {
+    renderManager();
+    abrir();
+    fireEvent.click(mes("Ano anterior"));
+    expect(mes("Agosto/2025")).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    abrir();
+    expect(mes("Agosto/2026")).toBeInTheDocument();
   });
 });

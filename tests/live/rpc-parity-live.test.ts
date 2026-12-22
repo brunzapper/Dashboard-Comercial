@@ -1,3 +1,7 @@
+// Versão: 1.2 | Data: 22/12/2026
+// v1.2 (22/12/2026): os dois filtros por id da Remuneração (registro que conta
+//   em outro mês) executados na RPC real — só no lado VIVO: snapshot não calcula
+//   remuneração.
 // Versão: 1.1 | Data: 08/12/2026
 // v1.1 (08/12/2026): grupo OU (0158) com pass-through por record_type — o
 //   recolhimento das partes de cada alternativa é a lógica nova do par.
@@ -19,8 +23,14 @@ import {
   DASHBOARD_ID,
   EXPECTED,
   PARITY_SNAPSHOT_ID,
+  RECORD_IDS,
   REUNIAO_KEY,
 } from "@/tests/helpers/e2e-fixtures";
+import {
+  anyMonthPeriod,
+  onlyRecordsFilter,
+  skipRecordFilters,
+} from "@/lib/comp/record-routing";
 import { hashToken } from "@/lib/snapshots/token";
 
 const URL = process.env.SUPABASE_URL;
@@ -194,6 +204,43 @@ describe.skipIf(!URL || !KEY)("paridade RPC executada (banco vivo)", () => {
       expect(snap).toEqual(live);
     });
   }
+
+  it("registro que conta em outro mês: a janela o pula e o destino o busca pelo id", async () => {
+    // Os mesmos filtros que o cálculo da Remuneração monta (record-routing.ts).
+    const brought = RECORD_IDS[2]; // Outbound de 3000, fechado em 13/07
+    const july = { field: "closed_at", from: "2026-07-01", to: "2026-07-31" };
+    const sum = async (
+      filters: unknown[],
+      p: { from: string | null; to: string | null }
+    ) => {
+      const { data, error } = await db.rpc("run_widget_query", {
+        p_source: "records",
+        p_metrics: [{ field: "value", agg: "sum" }],
+        p_filters: [
+          { field: "record_type", op: "in", value: ["negocio"] },
+          ...filters,
+          {
+            field: "@period",
+            op: "between",
+            value: {
+              from: p.from,
+              to: `${p.to}T23:59:59`,
+              byType: { negocio: "closed_at" },
+            },
+          },
+        ],
+      } as never);
+      if (error) throw new Error(`run_widget_query: ${error.message}`);
+      return Number((data as { metric_1: number | null }[])[0].metric_1 ?? 0);
+    };
+    const skip = skipRecordFilters({
+      excluded: new Set(),
+      movedOut: new Map([[brought, "2026-08"]]),
+      movedIn: new Map(),
+    });
+    expect(await sum(skip, july)).toBe(EXPECTED.dealsSumValue - 3000);
+    expect(await sum([onlyRecordsFilter([brought])], anyMonthPeriod(july))).toBe(3000);
+  });
 
   it("sanidade do seed: os agregados esperados batem (fixtures)", async () => {
     const { live } = await bothSides({

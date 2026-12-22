@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+// Versão: 1.3 | Data: 22/12/2026
+// v1.3 (22/12/2026): o caminho dos registros está À VISTA — botão "Registros" em
+// cada pessoa (com quantos fogem do padrão, inclusive os trazidos de outro mês),
+// a frase que o explica e o ícone do Realizado sem depender do mouse em cima.
 // Versão: 1.2 | Data: 16/08/2026
 // v1.2 (16/08/2026): conferência por registro — o ícone da célula Realizado
 // abre o painel de detalhe SEM disparar o override de duplo-clique (o gesto
@@ -19,6 +23,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CompDetailFactor } from "@/lib/comp/detail";
 import type { CompPlanConfig } from "@/lib/comp/model";
+import type { RecordMove } from "@/lib/comp/record-routing";
 import { saveEntryInputs } from "@/app/(app)/operacao/remuneracao/actions";
 
 import { CompGrid } from "./comp-grid";
@@ -32,6 +37,9 @@ vi.mock("@/app/(app)/operacao/remuneracao/detail-actions", () => ({
     planName: "SDR Inbound FC",
     memberLabel: "Ana",
     apuracaoShifted: false,
+    apurado: "2026-08",
+    factors: [{ id: "reunioes", label: "Reuniões", adjusted: 0 }],
+    vigencia: null,
     detail: {
       factorId: "reunioes",
       label: "Reuniões",
@@ -40,7 +48,7 @@ vi.mock("@/app/(app)/operacao/remuneracao/detail-actions", () => ({
       payoutFormula: null,
       commissions: [],
       listedForCompare: 44,
-      excludedIds: [],
+      manual: [],
       warnings: [],
       operands: [
         {
@@ -52,6 +60,7 @@ vi.mock("@/app/(app)/operacao/remuneracao/detail-actions", () => ({
           total: 44,
           truncated: false,
           excludedCount: 0,
+          countedTotal: 44,
           mergedFrom: [],
           sumParts: [],
           warnings: [],
@@ -65,6 +74,7 @@ vi.mock("@/app/(app)/operacao/remuneracao/actions", () => ({
   recomputeMonth: vi.fn(),
   saveEntryInputs: vi.fn(async () => ({ ok: true })),
   saveTarget: vi.fn(async () => ({ ok: true })),
+  saveRecordRoutes: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock("@/lib/feedback/notify", () => ({
   notifyActionError: vi.fn(),
@@ -155,6 +165,7 @@ function renderGrid() {
       targets={{}}
       operationMembersById={{}}
       targetRates={{}}
+      recordMoves={[]}
     />
   );
 }
@@ -239,6 +250,66 @@ describe("CompGrid — memória de cálculo", () => {
   });
 });
 
+describe("CompGrid — caminho dos registros", () => {
+  const A = "00000000-0000-4000-8000-00000000000a";
+  const B = "00000000-0000-4000-8000-00000000000b";
+
+  it("a frase ensina o caminho e o botão da pessoa abre a tela", async () => {
+    const { loadCompFactorDetail } = await import(
+      "@/app/(app)/operacao/remuneracao/detail-actions"
+    );
+    vi.mocked(loadCompFactorDetail).mockClear();
+    renderGrid();
+    expect(bodyText()).toContain("Todo registro conta por padrão.");
+    expect(bodyText()).toContain("contar em outro mês, clique em Registros");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Registros de Paulo Vitor Santos" })
+    );
+    expect(
+      await screen.findByText("Registros que contam — Paulo Vitor Santos")
+    ).toBeInTheDocument();
+    expect(vi.mocked(loadCompFactorDetail).mock.calls[0][0]).toMatchObject({
+      planId: "p1",
+      memberId: "r1",
+      factorId: "reunioes",
+      year: 2026,
+      month: 8,
+    });
+  });
+
+  it("diz quantos fogem do padrão: os desmarcados daqui e os trazidos de outro mês", () => {
+    const props = gridProps();
+    const move = {
+      planId: "p1",
+      memberId: "r1",
+      factorId: "reunioes",
+      recordId: B,
+      from: "2026-07",
+      to: "2026-08",
+    };
+    const comAjuste = {
+      ...props,
+      entries: [{ ...props.entries[0], inputs: { excluded: { reunioes: [A] } } }],
+      recordMoves: [move, { ...move, memberId: "outra-pessoa", recordId: A }],
+    };
+    const { rerender } = render(<CompGrid {...comAjuste} />);
+    const botao = () =>
+      screen.getByRole("button", { name: /^Registros de Paulo Vitor Santos/ });
+    expect(botao()).toHaveTextContent("2 ajustes");
+    // Noutro mês, a escolha de julho→agosto não é ajuste nenhum.
+    rerender(<CompGrid {...comAjuste} month={9} entries={[]} />);
+    expect(botao()).toHaveTextContent(/^Registros$/);
+  });
+
+  it("o ícone do Realizado não depende de passar o mouse", () => {
+    renderGrid();
+    const icone = screen.getByRole("button", {
+      name: "Ver os registros que compõem este realizado",
+    });
+    expect(icone.className).not.toContain("opacity-0");
+  });
+});
+
 // ---------- Save otimista em background (v1.7) ----------
 
 // Props parametrizáveis: base default 1000 dá à célula Base um texto único
@@ -281,6 +352,7 @@ function gridProps(overrides?: {
     targets: {},
     operationMembersById: {},
     targetRates: {},
+    recordMoves: [] as RecordMove[],
   };
 }
 

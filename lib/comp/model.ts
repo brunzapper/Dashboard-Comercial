@@ -1,3 +1,11 @@
+// Versão: 2.5 | Data: 22/12/2026
+// v2.5 (22/12/2026): CONTAR EM OUTRO MÊS (`inputs.moved` — indicador → registro
+// → "AAAA-MM" do lançamento em que ele conta). Mora no lançamento onde a escolha
+// foi feita, ao lado do `excluded`; a regra inteira (o que sai, o que entra e
+// quem é afetado) é de lib/comp/record-routing.ts — este módulo só guarda o
+// dado e o parseia. O parse o PRESERVA de propósito: chave desconhecida cai, e
+// sem isso a próxima edição de célula da grade apagaria a escolha. Os filtros
+// `id neq` (excludedRecordFilters) foram para o record-routing.
 // Versão: 2.4 | Data: 28/11/2026
 // v2.4 (28/11/2026): DESMARCAR volta a valer POR INDICADOR, e o DERIVADO passa
 // a ser calculado pela COMPOSIÇÃO das origens. A v2.3 resolveu "a venda
@@ -401,10 +409,20 @@ export interface CompEntryInputs {
    * legado da v2.3 e vale para todos. Ausente = todos contam.
    */
   excluded?: Record<string, string[]>;
+  /**
+   * Registros que contam em OUTRO mês (factorId → id do registro → "AAAA-MM" do
+   * lançamento em que ele conta). Fica no lançamento onde a escolha foi feita; o
+   * mês de destino a enxerga lendo os lançamentos do membro no plano
+   * (lib/comp/record-routing.ts). Ausente = todos contam no próprio mês.
+   */
+  moved?: Record<string, Record<string, string>>;
 }
 
 /** Teto de registros desmarcados num lançamento. */
 export const MAX_EXCLUDED_PER_FACTOR = 500;
+
+/** Teto de registros levados para outro mês, por indicador num lançamento. */
+export const MAX_MOVED_PER_FACTOR = 500;
 
 /** Chave LEGADA de inputs.excluded (v2.3): o desmarcado vale para todo indicador. */
 export const EXCLUDED_ALL_KEY = "*";
@@ -425,23 +443,6 @@ export function excludedRecordIds(
  */
 export function derivedOriginKey(derivedId: string, originId: string): string {
   return `${derivedId}@${originId}`;
-}
-
-/**
- * Filtros que tiram os registros desmarcados do realizado de um indicador: um
- * `id neq` por registro, combinados em E pelo RPC (que aceita `id` desde a
- * 0153 e não tem "not in"). Dono ÚNICO — o engine (recompute) deriva daqui,
- * nunca de uma lista montada à mão.
- */
-export function excludedRecordFilters(
-  inputs: Pick<CompEntryInputs, "excluded"> | null | undefined,
-  factorId: string
-): WidgetFilter[] {
-  return excludedRecordIds(inputs, factorId).map((id) => ({
-    field: "id",
-    op: "neq",
-    value: id,
-  }));
 }
 
 /** comp_entries.computed — snapshot CRU do recompute (nunca derivados). */
@@ -970,6 +971,20 @@ export function parseCompEntryInputs(raw: unknown): CompEntryInputs {
       if (clean.length > 0) excluded[fid] = clean;
     }
     if (Object.keys(excluded).length > 0) out.excluded = excluded;
+  }
+  // Levados para outro mês: mesma leniência (id em forma de UUID, mês válido).
+  if (isRecord(raw.moved)) {
+    const moved: Record<string, Record<string, string>> = {};
+    for (const [fid, byRecord] of Object.entries(raw.moved)) {
+      if (fid === "" || !isRecord(byRecord)) continue;
+      const clean = Object.entries(byRecord)
+        .filter(
+          (e): e is [string, string] => UUID_RE.test(e[0]) && isYearMonth(e[1])
+        )
+        .slice(0, MAX_MOVED_PER_FACTOR);
+      if (clean.length > 0) moved[fid] = Object.fromEntries(clean);
+    }
+    if (Object.keys(moved).length > 0) out.moved = moved;
   }
   return out;
 }

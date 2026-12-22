@@ -1,3 +1,7 @@
+// Versão: 2.0 | Data: 22/12/2026
+// v2.0 (22/12/2026): os registros que contam em outro mês (record-routing.ts)
+// vão para a grade e para a Visão geral — é o que marca "2 ajustes" ao lado da
+// pessoa, inclusive no mês que RECEBEU o registro.
 // Versão: 1.9 | Data: 08/09/2026 (v1.9: maxDuration = 300 — a página hospeda
 // o painel de IA da Operação (escopo `remuneracao`) e um turno tem orçamento
 // de 240s (AI_LOOP_TURN_BUDGET_MS) + o apply.)
@@ -67,6 +71,7 @@ import {
   operationMembersFromScopes,
 } from "@/lib/comp/engine";
 import { parseCompPlanConfig, planCoversMonth } from "@/lib/comp/model";
+import { loadRecordMoves, type RecordMove } from "@/lib/comp/record-routing";
 import { loadCompSheetsWebappUrl } from "@/lib/comp/sheets-export";
 import {
   RemuneracaoManager,
@@ -276,6 +281,7 @@ export default async function RemuneracaoPage({
     targetRates,
     { data: overviewEntriesData },
     overviewByPlan,
+    recordMoves,
     sources,
     correspondences,
     fieldsRes,
@@ -359,6 +365,18 @@ export default async function RemuneracaoPage({
       );
       return { targetsByPlan, targetRatesByPlan };
     })(),
+    // Só o MARCADOR de ajustes depende disto (o cálculo lê por conta própria e
+    // para se falhar) — a tela não cai por ele.
+    loadRecordMoves(supabase, {
+      planIds: wantsOverview
+        ? activePlans.map((p) => p.id)
+        : selectedPlanId && !wantsEditor
+          ? [selectedPlanId]
+          : [],
+    }).catch((e): RecordMove[] => {
+      console.error("[remuneracao] falha ao ler registros de outro mês:", e);
+      return [];
+    }),
     wantsEditor ? loadSources(supabase, orgId) : Promise.resolve(null),
     wantsEditor ? loadCorrespondences(supabase, orgId) : Promise.resolve(null),
     wantsEditor
@@ -421,6 +439,7 @@ export default async function RemuneracaoPage({
         responsibles={responsibles}
         targets={targets}
         targetRates={targetRates}
+        recordMoves={recordMoves}
         editorCatalog={editorCatalog}
         overview={overview}
         operations={operations}

@@ -1,3 +1,6 @@
+// Versão: 1.6 | Data: 22/12/2026
+// v1.6: inputs.moved (registro que conta em outro mês) — parse leniente. A regra
+// de quem conta em que mês é testada em record-routing.test.ts.
 // Versão: 1.5 | Data: 17/08/2026
 // v1.5: detailGrouping virou { byFactor: { into, folded } }. Pinos: entrada
 // sem nada dobrado CAI (a lista vazia era o que tornava a engrenagem inerte),
@@ -47,7 +50,6 @@ import {
   derivedOriginKey,
   derivedSourceFactorIds,
   EXCLUDED_ALL_KEY,
-  excludedRecordFilters,
   excludedRecordIds,
   linearOriginCoefficients,
   isDerivedFactor,
@@ -1212,7 +1214,7 @@ describe("alvo padrão e moeda do alvo", () => {
     expect(parseCompPlanConfig(bad)).toBeNull();
   });
 
-  it("inputs.excluded: parse leniente (só UUID, sem duplicata) e filtros `id neq` POR indicador (+ legado *)", () => {
+  it("inputs.excluded: parse leniente (só UUID, sem duplicata) e lista POR indicador (+ legado *)", () => {
     const A = "11111111-2222-4333-8444-555555555555";
     const B = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     const C = "cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -1223,14 +1225,28 @@ describe("alvo padrão e moeda do alvo", () => {
     // Os do indicador ∪ os legados de "*" (v2.3 valia para todos), sem duplicata.
     expect(excludedRecordIds(inputs, "f_a")).toEqual([A, B, C]);
     expect(excludedRecordIds(inputs, "f_b")).toEqual([B, C]);
-    expect(excludedRecordFilters(inputs, "f_a")).toEqual([
-      { field: "id", op: "neq", value: A },
-      { field: "id", op: "neq", value: B },
-      { field: "id", op: "neq", value: C },
-    ]);
-    expect(excludedRecordFilters(parseCompEntryInputs({ excluded: { f_a: [A] } }), "f_b")).toEqual([]);
+    expect(excludedRecordIds(parseCompEntryInputs({ excluded: { f_a: [A] } }), "f_b")).toEqual([]);
     expect(parseCompEntryInputs({}).excluded).toBeUndefined();
     expect(EXCLUDED_ALL_KEY).toBe("*");
+  });
+
+  it("inputs.moved: parse leniente (UUID + mês válido) e SOBREVIVE ao round-trip", () => {
+    const A = "11111111-2222-4333-8444-555555555555";
+    const B = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const inputs = parseCompEntryInputs({
+      moved: {
+        f_a: { [A]: "2026-12", [B]: "2026-13", lixo: "2026-12" },
+        f_b: { [B]: 202612 },
+        f_c: "x",
+      },
+    });
+    expect(inputs.moved).toEqual({ f_a: { [A]: "2026-12" } });
+    // A grade grava os inputs PARSEADOS a cada célula: chave que o parse não
+    // conhecesse sumiria na próxima edição de bônus ou de nota.
+    expect(parseCompEntryInputs(JSON.parse(JSON.stringify(inputs))).moved).toEqual(
+      inputs.moved
+    );
+    expect("moved" in parseCompEntryInputs({ moved: {} })).toBe(false);
   });
 
   it("targetCurrency: converte o alvo pela taxa do caller; taxa ausente ⇒ atingimento null (nunca 1:1)", () => {

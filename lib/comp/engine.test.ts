@@ -1,3 +1,6 @@
+// Versão: 1.7 | Data: 22/12/2026 (v1.7: registros que contam em OUTRO mês — o
+// levado sai da janela, o trazido entra uma vez pelo id com o mesmo recorte do
+// indicador, o derivado segue a escolha dele e falha de leitura não calcula)
 // Versão: 1.6 | Data: 01/08/2026 (v1.6: recorte do fator — factor.filters
 // chega ao RPC em TODA consulta do fator, junto do filtro de membro clássico
 // E do memberField, sem vazar p/ os demais fatores)
@@ -1280,5 +1283,200 @@ describe("recomputePlanMonth — derivado com desmarcado na ORIGEM", () => {
     expect(computed.realized.f_r).toBe(7);
     expect(computed.realized["f_d@f_r"]).toBe(10);
     expect(computed.realized["f_d@f_v"]).toBe(80);
+  });
+});
+
+describe("recomputePlanMonth — registros que contam em outro mês", () => {
+  const LEVADO = "aaaaaaaa-0000-4000-8000-000000000001"; // julho → agosto
+  const TRAZIDO = "bbbbbbbb-0000-4000-8000-000000000002"; // junho → julho
+  type F = { field: string; op: string; value?: unknown };
+  const filtersOf = (args: Record<string, unknown>) => (args.p_filters ?? []) as F[];
+  const isLeg = (args: Record<string, unknown>) =>
+    filtersOf(args).some((x) => x.field === "id" && x.op === "in");
+  const entryRow = (month: number, inputs: unknown) => ({
+    id: `e-${month}`,
+    plan_id: PLAN.id,
+    responsible_id: M1,
+    period_year: 2026,
+    period_month: month,
+    base_amount: null,
+    inputs,
+    computed: null,
+    total: null,
+    mirror_record_id: null,
+    published_at: null,
+    updated_at: `2026-0${month}-28T00:00:00Z`,
+  });
+  const JUNHO = entryRow(6, { moved: { f_v: { [TRAZIDO]: "2026-07" } } });
+  const JULHO = entryRow(7, { moved: { f_v: { [LEVADO]: "2026-08" } } });
+
+  /** Banco de mentira que distingue a leitura do MÊS da leitura das escolhas. */
+  function setup(opts: {
+    entries: ReturnType<typeof entryRow>[];
+    movesError?: boolean;
+    config?: unknown;
+  }) {
+    const writes: Record<string, unknown>[] = [];
+    const fake = fakeSupabase({
+      rpc: {
+        run_widget_query: (args) => ({
+          data: [{ metric_1: isLeg(args) ? 5 : 80 }],
+          error: null,
+        }),
+      },
+      tables: {
+        responsibles: responsiblesHandler,
+        field_definitions: [],
+        field_correspondences: [],
+        currency_rates: [],
+        goals: [],
+        comp_entries: (q) => {
+          const write = q.steps.find((s) => s.method === "update" || s.method === "insert");
+          if (write) {
+            writes.push(write.args[0] as Record<string, unknown>);
+            return { data: null };
+          }
+          const month = q.steps.find(
+            (s) => s.method === "eq" && s.args[0] === "period_month"
+          )?.args[1];
+          if (month != null)
+            return { data: opts.entries.filter((e) => e.period_month === month) };
+          if (opts.movesError) return { data: null, error: { message: "caiu" } };
+          return {
+            data: opts.entries.filter((e) => "moved" in (e.inputs as object)),
+          };
+        },
+      },
+    });
+    const run = (month: number) =>
+      recomputePlanMonth(fake.db, fake.db, {
+        plan: { ...PLAN, config: opts.config ?? CONFIG },
+        year: 2026,
+        month,
+        orgId: "org-1",
+        memberIds: [M1],
+      });
+    const calls = (metric: string) =>
+      fake.rpcCalls
+        .filter((c) => (c.args.p_metrics as { field: string }[])[0].field === metric)
+        .map((c) => c.args);
+    return { run, writes, calls };
+  }
+  const realizedOf = (writes: Record<string, unknown>[]) =>
+    (writes[0].computed as { realized: Record<string, number> }).realized;
+  const periodFrom = (args: Record<string, unknown>) =>
+    JSON.stringify(filtersOf(args)).match(/(\d{4}-\d{2}-\d{2})/)?.[1];
+
+  it("a janela do mês pula o levado e o trazido; o trazido entra uma vez, pelo id", async () => {
+    const { run, writes, calls } = setup({ entries: [JUNHO, JULHO] });
+    expect((await run(7)).ok).toBe(true);
+    // 80 da janela + 5 do trazido.
+    expect(realizedOf(writes).f_v).toBe(85);
+
+    const janela = calls("value").filter((a) => !isLeg(a));
+    expect(janela.length).toBeGreaterThan(0);
+    for (const a of janela) {
+      for (const id of [LEVADO, TRAZIDO])
+        expect(filtersOf(a)).toContainEqual({ field: "id", op: "neq", value: id });
+      expect(periodFrom(a)).toBe("2026-07-01");
+    }
+    const parcela = calls("value").filter(isLeg);
+    expect(parcela.length).toBeGreaterThan(0);
+    for (const a of parcela) {
+      expect(filtersOf(a)).toContainEqual({ field: "id", op: "in", value: [TRAZIDO] });
+      // Mesma pessoa, sem recorte de mês — e sem o `neq` que o tiraria.
+      expect(respFilterOf(a)).toEqual([M1, M1A]);
+      expect(filtersOf(a).some((x) => x.field === "id" && x.op === "neq")).toBe(false);
+      expect(periodFrom(a)).toBe("1900-01-01");
+    }
+    // A escolha foi feita em Vendas: Reuniões segue como sempre.
+    expect(realizedOf(writes).f_r).toBe(80);
+    for (const a of calls("*")) expect(filtersOf(a).some((x) => x.field === "id")).toBe(false);
+  });
+
+  it("visto do destino e visto da origem: conta num mês só", async () => {
+    const agosto = setup({ entries: [JULHO] });
+    await agosto.run(8);
+    expect(realizedOf(agosto.writes).f_v).toBe(85);
+    const julho = setup({ entries: [JULHO] });
+    await julho.run(7);
+    expect(realizedOf(julho.writes).f_v).toBe(80);
+    expect(julho.calls("value").some(isLeg)).toBe(false);
+  });
+
+  it("trazido e desmarcado não conta", async () => {
+    const { run, writes, calls } = setup({
+      entries: [JUNHO, entryRow(7, { excluded: { f_v: [TRAZIDO] } })],
+    });
+    await run(7);
+    expect(calls("value").some(isLeg)).toBe(false);
+    expect(realizedOf(writes).f_v).toBe(80);
+  });
+
+  it("as condições do indicador valem para o trazido, em cada alternativa de crédito", async () => {
+    const config = {
+      ...CONFIG,
+      factors: [
+        {
+          ...CONFIG.factors[0],
+          filters: [{ field: "stage", op: "eq", value: "Ganho" }],
+          memberCredit: { [M1]: "own_and_unassigned" },
+        },
+        CONFIG.factors[1],
+      ],
+    };
+    const { run, writes, calls } = setup({ entries: [JUNHO], config });
+    await run(7);
+    const parcela = calls("value").filter(isLeg);
+    for (const a of parcela)
+      expect(filtersOf(a)).toContainEqual({ field: "stage", op: "eq", value: "Ganho" });
+    // Próprios + sem responsável: duas janelas e duas parcelas, sem repetição.
+    expect(new Set(parcela.map((a) => JSON.stringify(filtersOf(a)))).size).toBe(2);
+    expect(realizedOf(writes).f_v).toBe(80 * 2 + 5 * 2);
+  });
+
+  it("derivado: segue a escolha DELE, não a da origem", async () => {
+    const derivado = {
+      id: "f_d",
+      label: "Vendas − Reuniões",
+      weightPct: 0,
+      metricKey: "comp_d",
+      money: true,
+      realizedFrom: "indicators",
+      formula: {
+        tokens: [
+          { kind: "field", ref: "comp:f:f_v:realizado" },
+          { kind: "op", op: "-" },
+          { kind: "field", ref: "comp:f:f_r:realizado" },
+        ],
+      },
+      sources: [],
+    };
+    const config = { ...CONFIG, factors: [...CONFIG.factors, derivado] };
+    // Trazido só em Vendas: o derivado relê a origem sem ele.
+    const so = setup({ entries: [JUNHO], config });
+    await so.run(7);
+    expect(realizedOf(so.writes)).toMatchObject({ f_v: 85, "f_d@f_v": 80, "f_d@f_r": 80 });
+    // Trazido em todos os indicadores: conta nos dois lados da conta.
+    const todos = Object.fromEntries(
+      ["f_v", "f_r", "f_d"].map((id) => [id, { [TRAZIDO]: "2026-07" }])
+    );
+    const tudo = setup({ entries: [entryRow(6, { moved: todos })], config });
+    await tudo.run(7);
+    expect(realizedOf(tudo.writes)).toMatchObject({
+      f_v: 85,
+      f_r: 85,
+      "f_d@f_v": 85,
+      "f_d@f_r": 85,
+    });
+  });
+
+  it("sem conseguir ler as escolhas, não calcula nem grava", async () => {
+    const { run, writes, calls } = setup({ entries: [JULHO], movesError: true });
+    const out = await run(7);
+    expect(out.ok).toBe(false);
+    expect(out.message).toContain("contam em outro mês");
+    expect(writes).toHaveLength(0);
+    expect(calls("value")).toHaveLength(0);
   });
 });

@@ -1,3 +1,6 @@
+// Versão: 1.7 | Data: 22/12/2026
+// v1.7: registro que conta em OUTRO mês — o levado sai da aba com o destino
+// dito numa linha; o trazido entra com o mês de origem ao lado do nome.
 // Versão: 1.6 | Data: 22/08/2026
 // v1.6: a linha "Cada X vale R$ Y" saiu do detalhamento (repetia a fórmula do
 // bloco de comissão); a coluna "Vale (R$)" por registro segue pinada.
@@ -64,6 +67,7 @@ const operando = (
   total: 2,
   truncated: false,
   excludedCount: 0,
+  countedTotal: 2,
   mergedFrom: [],
   sumParts: [],
   warnings: [],
@@ -80,6 +84,8 @@ const operando = (
       contribution: 12.5,
       parts: [],
       excluded: false,
+      movedTo: null,
+      movedFrom: null,
     },
     {
       id: "r2",
@@ -93,6 +99,8 @@ const operando = (
       contribution: 25,
       parts: [],
       excluded: false,
+      movedTo: null,
+      movedFrom: null,
     },
   ],
   ...over,
@@ -107,7 +115,7 @@ const fator = (over: Partial<CompDetailFactor> = {}): CompDetailFactor => ({
   commissions: [],
   operands: [operando()],
   listedForCompare: 300,
-  excludedIds: [],
+  manual: [],
   warnings: [],
   ...over,
 });
@@ -614,5 +622,44 @@ describe("compDetailSheets", () => {
     expect(all).not.toContain("peso 0%");
     expect(all).not.toContain("não soma no total");
     expect(all).not.toContain("memberField");
+  });
+});
+
+describe("registros que contam em outro mês", () => {
+  it("o levado sai da aba com o destino dito; o trazido entra com a origem", () => {
+    const [a, b] = operando().rows;
+    const c = { ...a, id: "r3", title: "Negócio 3" };
+    const [sheet] = compDetailSheets(
+      [
+        membro({
+          plans: [
+            planoCom(
+              fatorCom([
+                operando({
+                  rows: [
+                    { ...a, movedFrom: "2026-07" },
+                    { ...b, movedTo: "2026-09" },
+                    c,
+                  ],
+                }),
+              ])
+            ),
+          ],
+        }),
+      ],
+      OPTS
+    );
+    expect(kindsDe(sheet, "detailRowMoney").map((r) => r[1])).toEqual([
+      "Negócio 1 (veio de julho/2026)",
+      "Negócio 3",
+    ]);
+    const avisos = kindsDe(sheet, "info").map((r) => r[0]);
+    expect(avisos).toContain("1 registro conta em setembro/2026, não neste mês.");
+    expect(avisos).toContain("1 registro veio de julho/2026 para contar neste mês.");
+  });
+
+  it("sem ninguém levado ou trazido, a aba não ganha linha nenhuma", () => {
+    const [sheet] = compDetailSheets([membro()], OPTS);
+    expect(kindsDe(sheet, "info")).toEqual([]);
   });
 });

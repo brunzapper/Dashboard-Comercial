@@ -1,3 +1,4 @@
+// Versão: 1.3 | Data: 22/12/2026 (v1.3: filtro por `id` no caminho simples)
 // Versão: 1.2 | Data: 26/07/2026
 // Testes do modo lista com fake PostgREST encadeável: o alvo é o TOP-UP de
 // mocks das pernas cobertas (invariante 9) — só busca is_mock=true quando a
@@ -15,6 +16,7 @@ import { MOCK_REUNIAO_KEYS } from "@/lib/widgets/mock-reuniao";
 import { BUCKET_FIELD_SENTINEL } from "@/lib/widgets/quick-filters";
 import {
   dedupeById,
+  listFilterFieldSupported,
   recordListIncludesMocks,
   runCoveredLegMockTopUp,
   runRecordList,
@@ -443,5 +445,33 @@ describe("escopo explícito de org (v2.1 — chamadores service-role)", () => {
         (s) => s.method === "eq" && s.args[0] === "organization_id"
       )
     ).toBe(false);
+  });
+});
+
+// v1.3 (22/12/2026): era descartado em silêncio, e a consulta devolvia TUDO.
+describe("filtro por id do registro", () => {
+  const run = async (filter: WidgetConfig["filters"][number]) => {
+    const { db, queries } = fakeSupabase({ tables: { records: [], record_matches: [] } });
+    await runRecordListWindow(
+      db,
+      { ...displayConfig, filters: [filter] },
+      null,
+      AVAILABLE,
+      BUILTIN_SOURCES,
+      { offset: 0, maxRows: 10 }
+    );
+    return queries.find((q) => q.table === "records")!;
+  };
+
+  it("chega à consulta no caminho simples", async () => {
+    expect(listFilterFieldSupported("id")).toBe(true);
+    const dentro = await run({ field: "id", op: "in", value: ["r1", "r2"] });
+    expect(hasStep(dentro, "in", "id", ["r1", "r2"])).toBe(true);
+    const fora = await run({ field: "id", op: "neq", value: "r1" });
+    expect(fora.steps.some((s) => JSON.stringify(s.args).includes("r1"))).toBe(true);
+  });
+
+  it("coluna desconhecida segue fora da whitelist", () => {
+    expect(listFilterFieldSupported("organization_id")).toBe(false);
   });
 });

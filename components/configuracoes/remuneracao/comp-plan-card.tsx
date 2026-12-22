@@ -1,3 +1,8 @@
+// Versão: 1.3 | Data: 22/12/2026
+// v1.3 (22/12/2026): botão "Registros" no cabeçalho (com quantos fogem do
+// padrão) e Realizado com cara de link — os dois só com onOpenFactorDetail. As
+// notas longas da 1ª coluna quebram linha: elas empurravam Meta, Realizado e
+// Valor para fora do cartão.
 // Versão: 1.2 | Data: 17/08/2026
 // v1.2: prop OPCIONAL onOpenGrouping — engrenagem à direita do total, que abre
 // a configuração dos blocos do detalhamento (por PLANO). Ausente, o card segue
@@ -47,6 +52,7 @@ import {
   type CompComputedRaw,
 } from "@/lib/comp/model";
 import { MONTH_LABELS } from "@/lib/date/month-labels";
+import { RecordsButton } from "./records-button";
 import type {
   CompEntryClientRow,
   CompPlanClientRow,
@@ -118,6 +124,10 @@ export function CompPlanCard(props: {
   // registros de fator casado por memberField, e o detalhe sairia parcial sem
   // explicação). Sem a prop o card renderiza exatamente como antes.
   onOpenFactorDetail?: (factorId: string) => void;
+  // Dona do lançamento e quantos registros dela fogem do padrão — dizem de quem
+  // é o botão "Registros" (que só existe com onOpenFactorDetail).
+  memberLabel?: string;
+  adjusted?: number;
   // Engrenagem do agrupamento dos blocos do detalhamento (config POR PLANO).
   // AUSENTE = card sem engrenagem, como na visão do vendedor.
   onOpenGrouping?: () => void;
@@ -151,6 +161,13 @@ export function CompPlanCard(props: {
           ) : null}
           {config.apuracao === "mes_anterior" ? (
             <ApuracaoBadge year={props.year} month={props.month} />
+          ) : null}
+          {props.onOpenFactorDetail ? (
+            <RecordsButton
+              memberLabel={props.memberLabel ?? props.title ?? props.plan.name}
+              adjusted={props.adjusted ?? 0}
+              onClick={() => props.onOpenFactorDetail?.(config.factors[0].id)}
+            />
           ) : null}
         </h2>
         <span className="flex items-end gap-2">
@@ -231,7 +248,7 @@ export function CompPlanCard(props: {
                   {props.onOpenFactorDetail ? (
                     <button
                       type="button"
-                      className="hover:text-primary underline-offset-2 hover:underline"
+                      className="hover:text-primary underline decoration-dotted underline-offset-4 hover:decoration-solid"
                       title="Ver os registros que compõem este realizado"
                       onClick={() => props.onOpenFactorDetail?.(f.id)}
                     >
@@ -273,7 +290,7 @@ export function CompPlanCard(props: {
             const mem = commissionMemory(cb);
             return (
               <TableRow key={cb.blockId}>
-                <TableCell className="text-muted-foreground">
+                <TableCell className="text-muted-foreground whitespace-normal">
                   {cb.label}
                   <span className="ml-1 block text-xs">
                     {mem.formula ?? mem.tierNote}
@@ -308,7 +325,9 @@ export function CompPlanCard(props: {
               comporta diferente sem aviso convida à conta errada; a borda a
               separa das que somam e a nota diz o que ela é. */}
           <TableRow className="border-t-2">
-            <TableCell className="text-muted-foreground">
+            {/* O texto quebra linha: sem isso ele empurra Meta e Realizado para
+                fora do cartão. */}
+            <TableCell className="text-muted-foreground whitespace-normal">
               Base variável
               <span className="block text-xs">{SHEET_BASE_NOTE}</span>
             </TableCell>
