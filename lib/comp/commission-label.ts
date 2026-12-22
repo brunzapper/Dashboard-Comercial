@@ -1,3 +1,10 @@
+// Versão: 1.17 | Data: 22/12/2026
+// v1.17 (22/12/2026): frases de CONTAR EM OUTRO MÊS — os registros levados
+// (detailMovedOutNote), os trazidos (detailMovedInNote/detailMovedFromTag), o
+// trazido que não atende mais ao indicador (detailBroughtMissingNote) e o aviso
+// de valor digitado à mão (detailManualNote). O mês vai sempre por extenso ("dezembro/2026"). As da
+// tela "Registros que contam" têm prefixo `route*`: a abertura, o resumo do que
+// ainda não foi aplicado e o resultado mês a mês.
 // Versão: 1.16 | Data: 28/11/2026
 // v1.16: detailDerivedLabel — rótulo do bloco de registros de um indicador
 // derivado LINEAR ("Vendas Totais − Vendas Outbound"); detailDerivedNote passa
@@ -83,6 +90,10 @@
 // (basis/basisLabel/basisMoney/triggerLabel/triggerMoney) e este módulo só
 // formata. Também é o dono dos formatadores pt-BR antes duplicados em
 // comp-grid/my-comp-view (fmtMoneyBRL/fmtNumBR).
+
+import { monthKeyLabel } from "@/lib/date/month-labels";
+
+import type { RouteTarget } from "./record-routing";
 
 import type {
   CompBreakdown,
@@ -527,8 +538,11 @@ export function detailSumPartsNote(
 
 /** Cabeçalho do bloco: o que a coluna de valor mostra e quantos registros entraram. */
 export function detailAggNote(aggLabel: string, total: number): string {
-  const registros = total === 1 ? "1 registro" : `${fmtNumBR(total)} registros`;
-  return `${aggLabel} · ${registros} considerados`;
+  const registros =
+    total === 1
+      ? "1 registro considerado"
+      : `${fmtNumBR(total)} registros considerados`;
+  return `${aggLabel} · ${registros}`;
 }
 
 /** Aviso de janela: a listagem mostra só os primeiros N do recorte. */
@@ -541,6 +555,66 @@ export function detailExcludedNote(count: number): string {
   return count === 1
     ? "1 registro foi desconsiderado neste mês e não entra no cálculo."
     : `${fmtNumBR(count)} registros foram desconsiderados neste mês e não entram no cálculo.`;
+}
+
+/** "2026-12" → "dezembro/2026": o mês dentro de uma frase. */
+export function detailMonthText(ym: string): string {
+  return monthKeyLabel(ym).toLowerCase();
+}
+
+/** ["a", "b", "c"] → "a, b e c". */
+export function joinPt(items: string[]): string {
+  return items.length > 1
+    ? `${items.slice(0, -1).join(", ")} e ${items[items.length - 1]}`
+    : items.join("");
+}
+
+/** "2 de novembro/2026 e 1 de outubro/2026" — quantos por mês, em ordem. */
+function countByMonth(months: string[], prep: string): string {
+  const counts = new Map<string, number>();
+  for (const m of [...months].sort()) counts.set(m, (counts.get(m) ?? 0) + 1);
+  return joinPt(
+    [...counts].map(([ym, n]) => `${fmtNumBR(n)} ${prep} ${detailMonthText(ym)}`)
+  );
+}
+
+/** Registros da lista que contam em OUTRO mês (um item por registro). */
+export function detailMovedOutNote(to: string[]): string {
+  if (to.length === 1)
+    return `1 registro conta em ${detailMonthText(to[0])}, não neste mês.`;
+  if (new Set(to).size === 1)
+    return `${fmtNumBR(to.length)} registros contam em ${detailMonthText(to[0])}, não neste mês.`;
+  return `${fmtNumBR(to.length)} registros contam em outros meses, não neste: ${countByMonth(to, "em")}.`;
+}
+
+/** Registros trazidos de outro mês que estão na lista (um item por registro). */
+export function detailMovedInNote(from: string[]): string {
+  if (from.length === 1)
+    return `1 registro veio de ${detailMonthText(from[0])} para contar neste mês.`;
+  if (new Set(from).size === 1)
+    return `${fmtNumBR(from.length)} registros vieram de ${detailMonthText(from[0])} para contar neste mês.`;
+  return `${fmtNumBR(from.length)} registros vieram de outros meses para contar neste: ${countByMonth(from, "de")}.`;
+}
+
+/** Etiqueta da linha trazida de outro mês. */
+export function detailMovedFromTag(ym: string): string {
+  return `Veio de ${detailMonthText(ym)}`;
+}
+
+/**
+ * Trazido de outro mês que não apareceu na conta: mudou de dono, de etapa ou
+ * de valor e não atende mais às condições do indicador. Sem o aviso, o número
+ * mudaria sem ninguém saber por quê.
+ */
+export function detailBroughtMissingNote(count: number): string {
+  return count === 1
+    ? "1 registro trazido de outro mês não entrou no cálculo: ele não atende mais às condições deste indicador."
+    : `${fmtNumBR(count)} registros trazidos de outros meses não entraram no cálculo: eles não atendem mais às condições deste indicador.`;
+}
+
+/** Valor digitado à mão no lançamento vence a conta feita com os registros. */
+export function detailManualNote(labels: string[]): string {
+  return `Há valor digitado à mão neste lançamento (${labels.join(", ")}). Ele vale mais que o cálculo: enquanto estiver lá, mudar os registros pode não alterar o que a pessoa recebe.`;
 }
 
 /**
@@ -566,6 +640,71 @@ export function detailDerivedNote(sourceLabels: string[]): string {
   if (sourceLabels.length === 0)
     return "Este indicador é calculado a partir de outros indicadores do plano e não tem registros próprios.";
   return `Este indicador é calculado a partir de ${sourceLabels.join(", ")} e não tem registros próprios — confira os registros nesses indicadores.`;
+}
+
+// ============ Frases da tela "Registros que contam" ============
+
+/**
+ * Abertura da tela. Quando o plano apura o mês anterior, o mês do registro e o
+ * da remuneração são diferentes — é a primeira coisa a dizer, senão a lista de
+ * dezembro só com datas de novembro parece errada.
+ */
+export function routeIntroNote(ym: string, apurado: string): string {
+  const quais =
+    ym === apurado
+      ? `Todo registro de ${detailMonthText(ym)} conta por padrão.`
+      : `A remuneração de ${detailMonthText(ym)} paga os registros de ${detailMonthText(apurado)}, e todos contam por padrão.`;
+  return `${quais} Se algum não deve contar, ou deve contar em outro mês, mude em "Conta em" e aplique.`;
+}
+
+/** O que foi escolhido na tela e ainda não vale (um destino por registro). */
+export function routeDraftNote(targets: RouteTarget[], ym: string): string {
+  const counts = new Map<RouteTarget, number>();
+  for (const t of targets) counts.set(t, (counts.get(t) ?? 0) + 1);
+  const parts = [...counts]
+    // Quem volta a contar, quem não conta e, por último, os meses em ordem.
+    .sort(([a], [b]) => {
+      const rank = (t: RouteTarget) => (t === "here" ? 0 : t === "none" ? 1 : 2);
+      return rank(a) - rank(b) || a.localeCompare(b);
+    })
+    .map(([to, n]) => {
+      const um = n === 1;
+      const quem = um ? "1 registro" : `${fmtNumBR(n)} registros`;
+      if (to === "here")
+        return `${quem} ${um ? "volta" : "voltam"} a contar em ${detailMonthText(ym)}`;
+      if (to === "none") return `${quem} ${um ? "não conta" : "não contam"}`;
+      return `${quem} ${um ? "conta" : "contam"} em ${detailMonthText(to)}`;
+    });
+  return parts.length > 0 ? `${joinPt(parts)}.` : "";
+}
+
+/** O que aconteceu com cada mês depois de aplicar. */
+export function routeSavedNotes(res: {
+  recalculated?: string[];
+  pending?: string[];
+  republish?: string[];
+}): string[] {
+  const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+  const meses = (list: string[]) => cap(joinPt(list.map(detailMonthText)));
+  const out: string[] = [];
+  const { recalculated = [], pending = [], republish = [] } = res;
+  if (recalculated.length > 0)
+    out.push(
+      `${meses(recalculated)} ${recalculated.length === 1 ? "foi recalculado" : "foram recalculados"}.`
+    );
+  if (pending.length > 0)
+    out.push(
+      pending.length === 1
+        ? `${meses(pending)} ainda não foi recalculado: abra esse mês e clique em Recalcular para a mudança valer lá.`
+        : `${meses(pending)} ainda não foram recalculados: abra cada um e clique em Recalcular para a mudança valer lá.`
+    );
+  if (republish.length > 0)
+    out.push(
+      republish.length === 1
+        ? `${meses(republish)} já estava publicado: publique de novo para a base e os dashboards receberem o valor novo.`
+        : `${meses(republish)} já estavam publicados: publique cada um de novo para a base e os dashboards receberem o valor novo.`
+    );
+  return out;
 }
 
 /** Limiar de um degrau da escada, na unidade do gatilho. */

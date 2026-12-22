@@ -1,3 +1,4 @@
+// Versão: 1.1 | Data: 22/12/2026 (v1.1: frases de "registros que contam em outro mês" — detail*/route*)
 // Testes do helper ÚNICO da memória de cálculo da comissão (pt-BR). Os
 // esperados são montados com os PRÓPRIOS formatadores (fmtMoneyBRL/fmtNumBR):
 // o Intl pt-BR emite NBSP entre "R$" e o número — nunca digitar o literal
@@ -6,12 +7,21 @@ import { describe, expect, it } from "vitest";
 
 import {
   commissionMemory,
+  detailAggNote,
+  detailBroughtMissingNote,
+  detailManualNote,
+  detailMovedFromTag,
+  detailMovedInNote,
+  detailMovedOutNote,
   detailTargetNote,
   detailTierLabel,
   entryMemoryLines,
   factorPayoutFormula,
   fmtMoneyBRL,
   fmtNumBR,
+  routeDraftNote,
+  routeIntroNote,
+  routeSavedNotes,
   sheetFactorNote,
 } from "./commission-label";
 import {
@@ -441,5 +451,77 @@ describe("sheetFactorNote", () => {
     const nota = sheetFactorNote(fator({ weightPct: 40 }), bd(), 1000);
     expect(nota).toContain("×");
     expect(nota).toContain("Meta padrão do plano");
+  });
+});
+
+// Quem lê estas frases não modelou o plano: mês por extenso, singular e plural
+// certos, e sempre dizendo o que fazer a seguir.
+describe("detailAggNote", () => {
+  it("concorda em número", () => {
+    expect(detailAggNote("Soma de Valor", 1)).toBe("Soma de Valor · 1 registro considerado");
+    expect(detailAggNote("Contagem", 0)).toBe("Contagem · 0 registros considerados");
+    expect(detailAggNote("Contagem", 12)).toBe("Contagem · 12 registros considerados");
+  });
+});
+
+describe("registros que contam em outro mês", () => {
+  it("levados e trazidos: um, vários do mesmo mês e meses misturados", () => {
+    expect(detailMovedOutNote(["2027-01"])).toBe(
+      "1 registro conta em janeiro/2027, não neste mês."
+    );
+    expect(detailMovedOutNote(["2027-01", "2027-01"])).toBe(
+      "2 registros contam em janeiro/2027, não neste mês."
+    );
+    expect(detailMovedOutNote(["2027-02", "2027-01", "2027-02"])).toBe(
+      "3 registros contam em outros meses, não neste: 1 em janeiro/2027 e 2 em fevereiro/2027."
+    );
+    expect(detailMovedInNote(["2026-11"])).toBe(
+      "1 registro veio de novembro/2026 para contar neste mês."
+    );
+    expect(detailMovedInNote(["2026-11", "2026-10"])).toBe(
+      "2 registros vieram de outros meses para contar neste: 1 de outubro/2026 e 1 de novembro/2026."
+    );
+    expect(detailMovedFromTag("2026-11")).toBe("Veio de novembro/2026");
+  });
+
+  it("trazido que saiu da conta e valor digitado à mão não passam em silêncio", () => {
+    expect(detailBroughtMissingNote(1)).toContain("não atende mais às condições");
+    expect(detailBroughtMissingNote(2)).toContain("2 registros");
+    expect(detailManualNote(["Realizado", "Comissão"])).toContain("(Realizado, Comissão)");
+  });
+
+  it("abertura: no plano que apura o mês anterior, diz de que mês são os registros", () => {
+    expect(routeIntroNote("2026-12", "2026-12")).toContain(
+      "Todo registro de dezembro/2026 conta por padrão."
+    );
+    expect(routeIntroNote("2026-12", "2026-11")).toContain(
+      "A remuneração de dezembro/2026 paga os registros de novembro/2026, e todos contam por padrão."
+    );
+  });
+
+  it("rascunho: resume por destino, com os meses em ordem", () => {
+    expect(routeDraftNote([], "2026-12")).toBe("");
+    expect(routeDraftNote(["none"], "2026-12")).toBe("1 registro não conta.");
+    expect(
+      routeDraftNote(["2027-02", "none", "2027-01", "here", "none"], "2026-12")
+    ).toBe(
+      "1 registro volta a contar em dezembro/2026, 2 registros não contam, 1 registro conta em janeiro/2027 e 1 registro conta em fevereiro/2027."
+    );
+  });
+
+  it("depois de aplicar: o que mudou, o que falta recalcular e o que republicar", () => {
+    expect(routeSavedNotes({ recalculated: ["2026-11"] })).toEqual([
+      "Novembro/2026 foi recalculado.",
+    ]);
+    const notas = routeSavedNotes({
+      recalculated: ["2026-11", "2026-12"],
+      pending: ["2027-01"],
+      republish: ["2026-11"],
+    });
+    expect(notas[0]).toBe("Novembro/2026 e dezembro/2026 foram recalculados.");
+    expect(notas[1]).toContain("Janeiro/2027 ainda não foi recalculado");
+    expect(notas[1]).toContain("clique em Recalcular");
+    expect(notas[2]).toContain("Novembro/2026 já estava publicado");
+    expect(routeSavedNotes({})).toEqual([]);
   });
 });

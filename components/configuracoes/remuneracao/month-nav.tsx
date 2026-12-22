@@ -1,3 +1,7 @@
+// Versão: 1.1 | Data: 22/12/2026
+// v1.1 (22/12/2026): MonthGrid — a grade de meses do seletor saiu para um
+// componente próprio, com meses bloqueados (e o motivo): "Contar em outro mês",
+// da tela de registros, usa a mesma grade. A navegação segue idêntica.
 // Versão: 1.0 | Data: 31/07/2026
 // Navegação de mês da Remuneração (admin e vendedor): rascunho local +
 // commit DEBOUNCED — as setas atualizam o rótulo na hora e só depois de
@@ -127,6 +131,71 @@ export function useMonthDraft(
   return { year, month, dirty: draft != null, shift, goTo, goToday, cancel };
 }
 
+/**
+ * Os doze meses de um ano, com setas para trocar de ano. O ano aberto é estado
+ * local: o popover desmonta ao fechar, então reabrir volta ao mês marcado.
+ */
+export function MonthGrid(props: {
+  /** Mês marcado. */
+  year: number;
+  month: number;
+  onPick: (year: number, month: number) => void;
+  /** Motivo de um mês não poder ser escolhido; null = pode. */
+  blockedReason?: (year: number, month: number) => string | null;
+}) {
+  const [year, setYear] = useState(props.year);
+  return (
+    <div>
+      <div className="mb-2 flex items-center justify-between">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Ano anterior"
+          onClick={() => setYear((y) => y - 1)}
+        >
+          <ChevronLeft className="size-4" />
+        </Button>
+        <span className="text-sm font-medium tabular-nums">{year}</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Próximo ano"
+          onClick={() => setYear((y) => y + 1)}
+        >
+          <ChevronRight className="size-4" />
+        </Button>
+      </div>
+      <div className="grid grid-cols-3 gap-1">
+        {MONTH_LABELS.map((label, i) => {
+          const m = i + 1;
+          const selected = year === props.year && m === props.month;
+          const blocked = props.blockedReason?.(year, m) ?? null;
+          return (
+            <button
+              key={label}
+              type="button"
+              aria-label={`${label}/${year}`}
+              aria-pressed={selected}
+              disabled={blocked != null}
+              title={blocked ?? undefined}
+              className={`rounded-md border px-1 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-40 ${
+                selected
+                  ? "bg-primary/10 border-primary font-medium"
+                  : "hover:bg-accent border-transparent"
+              }`}
+              onClick={() => props.onPick(year, m)}
+            >
+              {label.slice(0, 3)}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function MonthNav(props: {
   draft: MonthDraft;
   /** Transition da navegação RSC em voo (useNavPending do pai). */
@@ -135,7 +204,6 @@ export function MonthNav(props: {
   const { draft, pending } = props;
   const busy = draft.dirty || pending;
   const [open, setOpen] = useState(false);
-  const [pickerYear, setPickerYear] = useState(draft.year);
 
   return (
     <div className="flex items-center gap-1">
@@ -148,13 +216,7 @@ export function MonthNav(props: {
       >
         <ChevronLeft className="size-4" />
       </Button>
-      <Popover
-        open={open}
-        onOpenChange={(o) => {
-          setOpen(o);
-          if (o) setPickerYear(draft.year);
-        }}
-      >
+      <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
             type="button"
@@ -170,53 +232,14 @@ export function MonthNav(props: {
           </button>
         </PopoverTrigger>
         <PopoverContent className="w-64 p-3" align="end">
-          <div className="mb-2 flex items-center justify-between">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label="Ano anterior"
-              onClick={() => setPickerYear((y) => y - 1)}
-            >
-              <ChevronLeft className="size-4" />
-            </Button>
-            <span className="text-sm font-medium tabular-nums">
-              {pickerYear}
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label="Próximo ano"
-              onClick={() => setPickerYear((y) => y + 1)}
-            >
-              <ChevronRight className="size-4" />
-            </Button>
-          </div>
-          <div className="grid grid-cols-3 gap-1">
-            {MONTH_LABELS.map((label, i) => {
-              const m = i + 1;
-              const selected =
-                pickerYear === draft.year && m === draft.month;
-              return (
-                <button
-                  key={label}
-                  type="button"
-                  className={`rounded-md px-1 py-1.5 text-xs ${
-                    selected
-                      ? "bg-primary/10 border-primary border font-medium"
-                      : "hover:bg-accent border border-transparent"
-                  }`}
-                  onClick={() => {
-                    setOpen(false);
-                    draft.goTo(pickerYear, m);
-                  }}
-                >
-                  {label.slice(0, 3)}
-                </button>
-              );
-            })}
-          </div>
+          <MonthGrid
+            year={draft.year}
+            month={draft.month}
+            onPick={(y, m) => {
+              setOpen(false);
+              draft.goTo(y, m);
+            }}
+          />
           <Button
             type="button"
             variant="outline"

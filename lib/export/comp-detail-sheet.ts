@@ -1,3 +1,8 @@
+// Versão: 1.9 | Data: 22/12/2026
+// v1.9 (22/12/2026): CONTAR EM OUTRO MÊS — o registro levado sai da aba (não
+// foi pago neste mês) e uma linha `info` diz para qual foi; o trazido entra com
+// o mês de origem ao lado do nome, porque a data dele é de outro mês e sem isso
+// a aba pareceria errada. Só kinds existentes: o .gs não muda.
 // Versão: 1.8 | Data: 27/11/2026
 // v1.8: registros DESMARCADOS no lançamento saem da aba (não entram no que foi
 // pago) e uma linha `info` diz quantos — kind existente, sem republicar o .gs.
@@ -52,6 +57,9 @@ import {
   DETAIL_DIVERGE_MARK,
   DETAIL_EMPTY_NOTE,
   detailExcludedNote,
+  detailMovedFromTag,
+  detailMovedInNote,
+  detailMovedOutNote,
   detailTierLabel,
   detailTierMark,
   detailRowPartsNote,
@@ -65,6 +73,7 @@ import type {
   CompDetailMember,
   CompDetailOperand,
 } from "@/lib/comp/detail";
+import { rowCounts } from "@/lib/comp/record-routing";
 import type {
   CompSheetPayloadSheet,
   CompSheetRowKind,
@@ -153,16 +162,27 @@ function pushOperand(
     return;
   }
   const merged = operand.mergedFrom.length > 0;
-  // Desmarcados não entram no cálculo, então ficam fora da aba (quem lê a
-  // planilha confere o que foi pago); a linha de aviso diz quantos saíram.
+  // Quem não conta neste mês (desmarcado ou levado para outro) fica fora da aba
+  // — quem lê a planilha confere o que foi pago; a linha de aviso diz quantos
+  // saíram e para onde. Os trazidos entram, com o mês de origem ao lado do nome.
   if (operand.excludedCount > 0)
     push("info", [detailExcludedNote(operand.excludedCount)]);
+  const levados = operand.rows.flatMap((r) =>
+    r.movedTo && !r.excluded ? [r.movedTo] : []
+  );
+  if (levados.length > 0) push("info", [detailMovedOutNote(levados)]);
+  const trazidos = operand.rows.flatMap((r) =>
+    r.movedFrom && rowCounts(r) ? [r.movedFrom] : []
+  );
+  if (trazidos.length > 0) push("info", [detailMovedInNote(trazidos)]);
   push("detailHeader", detailHeaderCells(operand.valueLabel, merged));
   for (const r of operand.rows) {
-    if (r.excluded) continue;
+    if (!rowCounts(r)) continue;
     push(money ? "detailRowMoney" : "detailRow", [
       r.date,
-      r.title,
+      r.movedFrom
+        ? `${r.title} (${detailMovedFromTag(r.movedFrom).toLowerCase()})`
+        : r.title,
       r.sourceLabel,
       merged && r.parts.length > 0
         ? detailRowPartsNote(r.parts, money)

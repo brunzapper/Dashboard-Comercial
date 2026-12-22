@@ -1,3 +1,6 @@
+// Versão: 1.7 | Data: 22/12/2026
+// v1.7 (22/12/2026): repassa recordMoves (registros que contam em outro mês) à
+// grade e à Visão geral — é o que marca "2 ajustes" ao lado da pessoa.
 // Versão: 1.6 | Data: 08/09/2026
 // v1.6 (08/09/2026): publica o ALVO do painel de IA da Operação
 //   ("<planId>:<ano>-<mes>") via usePublishOperacaoAiTarget. O painel vive no
@@ -60,6 +63,7 @@ import {
   resolveOperationMembers,
   vigenciaLabel,
 } from "@/lib/comp/model";
+import type { RecordMove } from "@/lib/comp/record-routing";
 
 import { CompGrid } from "./comp-grid";
 import { CompOverview } from "./comp-overview";
@@ -125,6 +129,9 @@ export interface RemuneracaoManagerProps {
   targets: Record<string, Record<string, number | null>>;
   // Moeda do alvo → R$/unidade no trimestre (plano selecionado).
   targetRates: Record<string, number | null>;
+  // Registros que contam em outro mês: do plano em tela, ou de todos os ativos
+  // na Visão geral.
+  recordMoves: RecordMove[];
   editorCatalog: CompEditorCatalog | null;
   overview: CompOverviewPayload | null;
   // Operações da org (opções do picker; inativas com sufixo) + membros por
@@ -358,6 +365,7 @@ export function RemuneracaoManager(props: RemuneracaoManagerProps) {
               entries={props.overview.entries}
               targetsByPlan={props.overview.targetsByPlan}
               targetRatesByPlan={props.overview.targetRatesByPlan}
+              recordMoves={props.recordMoves}
               responsibles={props.responsibles}
               operationMembersById={props.operationMembersById}
               year={props.year}
@@ -414,6 +422,7 @@ export function RemuneracaoManager(props: RemuneracaoManagerProps) {
             responsibles={props.responsibles}
             targets={props.targets}
             targetRates={props.targetRates}
+            recordMoves={props.recordMoves}
             operationMembersById={props.operationMembersById}
           />
         </div>

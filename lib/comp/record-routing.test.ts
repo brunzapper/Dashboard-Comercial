@@ -1,0 +1,433 @@
+// Versão: 1.0 | Data: 22/12/2026
+// Em que mês cada registro conta na Remuneração (record-routing.ts). O que está
+// pinado: o registro levado conta SÓ no destino (sai da janela de datas da
+// origem E da do destino, e entra uma vez pelo id); a escolha mora no lançamento
+// de origem e mudar de ideia a reescreve em vez de empilhar outra; aplicar é um
+// DELTA (o que não foi mexido sobrevive); e o recálculo pega todo mês cuja conta
+// mudou, e só eles.
+import { describe, expect, it } from "vitest";
+
+import { fakeSupabase, hasStep } from "@/tests/helpers/fake-supabase";
+
+import { parseCompEntryInputs, type CompEntryInputs } from "./model";
+import {
+  adjustedRecordIds,
+  anyMonthPeriod,
+  applyRouteChanges,
+  factorRoute,
+  loadRecordMoves,
+  movesByMember,
+  onlyRecordsFilter,
+  recordMovesFromRows,
+  routeIncludeIds,
+  routeSkipIds,
+  rowCounts,
+  sameRoute,
+  skipRecordFilters,
+  type MoveCarrierRow,
+  type RecordMove,
+  type RouteChange,
+} from "./record-routing";
+
+const A = "aaaaaaaa-0000-4000-8000-000000000001";
+const B = "bbbbbbbb-0000-4000-8000-000000000002";
+const C = "cccccccc-0000-4000-8000-000000000003";
+
+const NOV = "2026-11";
+const DEZ = "2026-12";
+const JAN = "2027-01";
+
+const inputs = (over: Partial<CompEntryInputs> = {}): CompEntryInputs => ({
+  ...parseCompEntryInputs(null),
+  ...over,
+});
+
+const carrier = (over: Partial<MoveCarrierRow> = {}): MoveCarrierRow => ({
+  plan_id: "p1",
+  responsible_id: "ana",
+  period_year: 2026,
+  period_month: 11,
+  inputs: { moved: { f_v: { [A]: DEZ } } },
+  updated_at: "2026-11-10T00:00:00Z",
+  ...over,
+});
+
+const move = (over: Partial<RecordMove> = {}): RecordMove => ({
+  planId: "p1",
+  memberId: "ana",
+  factorId: "f_v",
+  recordId: A,
+  from: NOV,
+  to: DEZ,
+  ...over,
+});
+
+describe("recordMovesFromRows", () => {
+  it("achata os lançamentos e ignora quem foi 'levado' para o próprio mês", () => {
+    expect(
+      recordMovesFromRows([
+        carrier({ inputs: { moved: { f_v: { [A]: DEZ, [B]: NOV } } } }),
+        carrier({ responsible_id: "bia", inputs: { excluded: { f_v: [C] } } }),
+      ])
+    ).toEqual([move()]);
+  });
+
+  it("o mesmo registro levado por dois lançamentos fica com a escolha mais recente", () => {
+    // Contar as duas pagaria o registro em dobro.
+    const antiga = carrier();
+    const nova = carrier({
+      period_month: 10,
+      inputs: { moved: { f_v: { [A]: JAN } } },
+      updated_at: "2026-11-20T00:00:00Z",
+    });
+    for (const rows of [
+      [antiga, nova],
+      [nova, antiga],
+    ])
+      expect(recordMovesFromRows(rows)).toEqual([
+        move({ from: "2026-10", to: JAN }),
+      ]);
+  });
+});
+
+describe("loadRecordMoves", () => {
+  it("lê os lançamentos de QUALQUER mês do plano que carregam a escolha", async () => {
+    const { db, queries } = fakeSupabase({ tables: { comp_entries: [carrier()] } });
+    expect(await loadRecordMoves(db, { planIds: ["p1"], memberIds: ["ana"] })).toEqual([
+      move(),
+    ]);
+    expect(queries).toHaveLength(1);
+    expect(hasStep(queries[0], "in", "plan_id", ["p1"])).toBe(true);
+    expect(hasStep(queries[0], "in", "responsible_id", ["ana"])).toBe(true);
+    expect(hasStep(queries[0], "not", "inputs->>moved", "is", null)).toBe(true);
+    // Sem recorte de mês: é o destino que precisa saber o que veio.
+    expect(queries[0].steps.some((s) => String(s.args[0]).startsWith("period_"))).toBe(false);
+  });
+
+  it("sem plano ou sem membro não consulta", async () => {
+    const { db, queries } = fakeSupabase({});
+    expect(await loadRecordMoves(db, { planIds: [] })).toEqual([]);
+    expect(await loadRecordMoves(db, { planIds: ["p1"], memberIds: [] })).toEqual([]);
+    expect(queries).toHaveLength(0);
+  });
+
+  it("falha de leitura LANÇA — calcular sem saber pagaria no mês errado", async () => {
+    const { db } = fakeSupabase({
+      tables: { comp_entries: () => ({ data: null, error: { message: "caiu" } }) },
+    });
+    await expect(loadRecordMoves(db, { planIds: ["p1"] })).rejects.toThrow("caiu");
+  });
+});
+
+describe("rota de um indicador num mês", () => {
+  const moves = [
+    move({ recordId: A, from: NOV, to: DEZ }), // trazido para dezembro
+    move({ recordId: B, from: DEZ, to: JAN }), // levado de dezembro
+    move({ recordId: C, factorId: "f_outro", from: NOV, to: DEZ }),
+  ];
+
+  it("a janela do mês pula desmarcados, levados E trazidos; o trazido entra pelo id", () => {
+    const D = "dddddddd-0000-4000-8000-000000000004";
+    const route = factorRoute({
+      inputs: inputs({ excluded: { f_v: [D] } }),
+      moves,
+      factorId: "f_v",
+      ym: DEZ,
+    });
+    expect([...route.movedIn]).toEqual([[A, NOV]]);
+    expect([...route.movedOut]).toEqual([[B, JAN]]);
+    // O trazido sai da janela também: se a data dele for corrigida para dentro
+    // do mês, ele contaria duas vezes.
+    expect(new Set(routeSkipIds(route))).toEqual(new Set([A, B, D]));
+    expect(routeIncludeIds(route)).toEqual([A]);
+    expect(skipRecordFilters(route)).toHaveLength(3);
+    expect(skipRecordFilters(route)).toContainEqual({ field: "id", op: "neq", value: B });
+  });
+
+  it("trazido e desmarcado não conta", () => {
+    const route = factorRoute({
+      inputs: inputs({ excluded: { f_v: [A] } }),
+      moves,
+      factorId: "f_v",
+      ym: DEZ,
+    });
+    expect(routeIncludeIds(route)).toEqual([]);
+    expect(routeSkipIds(route)).toContain(A);
+  });
+
+  it("quem conta em outro mês sai também de um TERCEIRO mês (data corrigida depois)", () => {
+    const route = factorRoute({ inputs: null, moves, factorId: "f_v", ym: "2026-10" });
+    expect(new Set(routeSkipIds(route))).toEqual(new Set([A, B]));
+    expect(routeIncludeIds(route)).toEqual([]);
+  });
+
+  it("sem escolha nenhuma não há filtro (a consulta sai como sempre saiu)", () => {
+    const route = factorRoute({ inputs: null, moves: [], factorId: "f_v", ym: DEZ });
+    expect(skipRecordFilters(route)).toEqual([]);
+    expect(routeIncludeIds(route)).toEqual([]);
+  });
+
+  it("desmarcado vale por indicador, somado ao legado '*'", () => {
+    const antigos = inputs({ excluded: { f_v: [A], "*": [B] } });
+    const de = (factorId: string) =>
+      skipRecordFilters(factorRoute({ inputs: antigos, moves: [], factorId, ym: DEZ }));
+    expect(de("f_v")).toEqual([
+      { field: "id", op: "neq", value: A },
+      { field: "id", op: "neq", value: B },
+    ]);
+    expect(de("f_outro")).toEqual([{ field: "id", op: "neq", value: B }]);
+  });
+
+  it("sameRoute compara o que CONTA, não de onde veio", () => {
+    const de = (factorId: string, list: RecordMove[]) =>
+      factorRoute({ inputs: null, moves: list, factorId, ym: DEZ });
+    expect(sameRoute(de("f_v", moves), de("f_v", [...moves].reverse()))).toBe(true);
+    expect(sameRoute(de("f_v", moves), de("f_outro", moves))).toBe(false);
+    // Mesmos ids fora da janela, mas um deles entra: não é a mesma conta.
+    expect(
+      sameRoute(
+        de("f_v", [move({ from: NOV, to: DEZ })]),
+        de("f_v", [move({ from: DEZ, to: JAN })])
+      )
+    ).toBe(false);
+  });
+
+  it("trazidos são buscados pelo id, sem recorte de mês e com a mesma coluna de data", () => {
+    expect(onlyRecordsFilter([A, B])).toEqual({ field: "id", op: "in", value: [A, B] });
+    const period = {
+      field: "closed_at",
+      from: "2026-12-01",
+      to: "2026-12-31",
+      fieldBySource: { negocios: "closed_at", reunioes: "custom:data" },
+    };
+    expect(anyMonthPeriod(period)).toEqual({
+      ...period,
+      from: "1900-01-01",
+      to: "2999-12-31",
+    });
+  });
+});
+
+describe("o que a tela mostra", () => {
+  it("rowCounts: fora da conta = desmarcado ou levado para outro mês", () => {
+    expect(rowCounts({ excluded: false, movedTo: null })).toBe(true);
+    expect(rowCounts({ excluded: true, movedTo: null })).toBe(false);
+    expect(rowCounts({ excluded: false, movedTo: JAN })).toBe(false);
+  });
+
+  it("ajustes do mês: desmarcados, levados e trazidos, sem repetir o registro", () => {
+    const args = {
+      inputs: inputs({ excluded: { f_v: [A], f_o: [A, B] } }),
+      moves: [
+        move({ recordId: C, factorId: "f_v", from: NOV, to: DEZ }),
+        move({ recordId: C, factorId: "f_o", from: NOV, to: DEZ }),
+      ],
+      factorIds: ["f_v", "f_o"],
+    };
+    expect(adjustedRecordIds({ ...args, ym: DEZ })).toEqual(new Set([A, B, C]));
+    // Na origem também conta como ajuste: foi de lá que ele saiu.
+    expect(adjustedRecordIds({ ...args, inputs: null, ym: NOV })).toEqual(new Set([C]));
+    expect(adjustedRecordIds({ ...args, inputs: null, ym: JAN }).size).toBe(0);
+    // Indicador que saiu do plano não vira ajuste.
+    expect(adjustedRecordIds({ ...args, factorIds: ["f_v"], ym: DEZ })).toEqual(
+      new Set([A, C])
+    );
+  });
+
+  it("movesByMember separa por pessoa", () => {
+    const m = movesByMember([move(), move({ memberId: "bia", recordId: B })]);
+    expect(m.get("ana")).toHaveLength(1);
+    expect(m.get("bia")?.[0].recordId).toBe(B);
+  });
+});
+
+describe("applyRouteChanges", () => {
+  const run = (args: {
+    ym: string;
+    entries?: Record<string, CompEntryInputs>;
+    changes: RouteChange[];
+    scope?: string[];
+  }) => {
+    const out = applyRouteChanges({
+      factorIds: ["f_v", "f_o"],
+      scope: args.scope ?? ["f_v"],
+      ym: args.ym,
+      entries: Object.entries(args.entries ?? {}).map(([ym, i]) => ({ ym, inputs: i })),
+      changes: args.changes,
+    });
+    return { gravados: Object.fromEntries(out.inputsByMonth), affected: out.affected };
+  };
+
+  it("não contar: guarda no próprio mês e só ele muda", () => {
+    const { gravados, affected } = run({
+      ym: DEZ,
+      entries: { [DEZ]: inputs({ note: "ok" }) },
+      changes: [{ recordId: A, to: "none" }],
+    });
+    expect(gravados).toEqual({ [DEZ]: inputs({ note: "ok", excluded: { f_v: [A] } }) });
+    expect(affected).toEqual([DEZ]);
+  });
+
+  it("voltar a contar: apaga a chave inteira quando era o último", () => {
+    const { gravados, affected } = run({
+      ym: DEZ,
+      entries: { [DEZ]: inputs({ excluded: { f_v: [A] } }) },
+      changes: [{ recordId: A, to: "here" }],
+    });
+    expect(gravados[DEZ]).toEqual(inputs());
+    expect("excluded" in gravados[DEZ]).toBe(false);
+    expect(affected).toEqual([DEZ]);
+  });
+
+  it("contar em outro mês: a escolha mora na origem e os DOIS meses mudam", () => {
+    const { gravados, affected } = run({
+      ym: NOV,
+      entries: { [NOV]: inputs() },
+      changes: [{ recordId: A, to: DEZ }],
+    });
+    expect(gravados).toEqual({ [NOV]: inputs({ moved: { f_v: { [A]: DEZ } } }) });
+    expect(affected).toEqual([NOV, DEZ]);
+  });
+
+  it("mês sem lançamento ganha um com a escolha", () => {
+    const { gravados } = run({ ym: NOV, changes: [{ recordId: A, to: DEZ }] });
+    expect(gravados).toEqual({ [NOV]: inputs({ moved: { f_v: { [A]: DEZ } } }) });
+  });
+
+  it("trazido que muda de destino reescreve a escolha original, sem empilhar outra", () => {
+    const { gravados, affected } = run({
+      ym: DEZ,
+      entries: {
+        [NOV]: inputs({ moved: { f_v: { [A]: DEZ, [B]: DEZ } } }),
+        [DEZ]: inputs(),
+      },
+      changes: [{ recordId: A, to: JAN }],
+    });
+    // O vizinho B segue como estava, e dezembro não ganha escolha própria.
+    expect(gravados).toEqual({
+      [NOV]: inputs({ moved: { f_v: { [A]: JAN, [B]: DEZ } } }),
+    });
+    // Novembro já não contava com ele: não precisa ser recalculado.
+    expect(affected).toEqual([DEZ, JAN]);
+  });
+
+  it("devolver ao mês de origem desfaz a escolha", () => {
+    const { gravados, affected } = run({
+      ym: DEZ,
+      entries: { [NOV]: inputs({ moved: { f_v: { [A]: DEZ } } }), [DEZ]: inputs() },
+      changes: [{ recordId: A, to: NOV }],
+    });
+    expect(gravados).toEqual({ [NOV]: inputs() });
+    expect(affected).toEqual([NOV, DEZ]);
+  });
+
+  it("trazido que não deve contar continua sendo de dezembro, só que fora da conta", () => {
+    const entries = {
+      [NOV]: inputs({ moved: { f_v: { [A]: DEZ } } }),
+      [DEZ]: inputs(),
+    };
+    const { gravados, affected } = run({
+      ym: DEZ,
+      entries,
+      changes: [{ recordId: A, to: "none" }],
+    });
+    // Sem isso ele voltaria a contar em novembro sozinho.
+    expect(gravados).toEqual({ [DEZ]: inputs({ excluded: { f_v: [A] } }) });
+    expect(affected).toEqual([DEZ]);
+  });
+
+  it("levado que passa a não contar em lugar nenhum: sai do destino também", () => {
+    const { gravados, affected } = run({
+      ym: NOV,
+      entries: { [NOV]: inputs({ moved: { f_v: { [A]: DEZ } } }), [DEZ]: inputs() },
+      changes: [{ recordId: A, to: "none" }],
+    });
+    expect(gravados).toEqual({ [NOV]: inputs({ excluded: { f_v: [A] } }) });
+    expect(affected).toEqual([DEZ]);
+  });
+
+  it("levar para um mês em que ele estava desmarcado tira o desmarcado de lá", () => {
+    const { gravados, affected } = run({
+      ym: NOV,
+      entries: { [NOV]: inputs(), [DEZ]: inputs({ excluded: { f_v: [A, B] } }) },
+      changes: [{ recordId: A, to: DEZ }],
+    });
+    expect(gravados[DEZ]).toEqual(inputs({ excluded: { f_v: [B] } }));
+    expect(gravados[NOV]).toEqual(inputs({ moved: { f_v: { [A]: DEZ } } }));
+    expect(affected).toEqual([NOV, DEZ]);
+  });
+
+  it("escopo: só o indicador escolhido, ou todos", () => {
+    const changes: RouteChange[] = [{ recordId: A, to: DEZ }];
+    const so = run({ ym: NOV, changes });
+    expect(so.gravados[NOV].moved).toEqual({ f_v: { [A]: DEZ } });
+    const todos = run({ ym: NOV, changes, scope: ["f_v", "f_o"] });
+    expect(todos.gravados[NOV].moved).toEqual({ f_v: { [A]: DEZ }, f_o: { [A]: DEZ } });
+    expect(todos.affected).toEqual([NOV, DEZ]);
+  });
+
+  it("voltar a contar num indicador desfaz o legado '*' sem mexer nos outros", () => {
+    const { gravados } = run({
+      ym: DEZ,
+      entries: { [DEZ]: inputs({ excluded: { "*": [A, B] } }) },
+      changes: [{ recordId: A, to: "here" }],
+    });
+    expect(gravados[DEZ].excluded).toEqual({ f_v: [B], f_o: [A, B] });
+  });
+
+  it("escolha igual à que já valia não grava nem recalcula nada", () => {
+    const entries = {
+      [NOV]: inputs({ moved: { f_v: { [A]: DEZ } } }),
+      [DEZ]: inputs({ excluded: { f_v: [B] } }),
+    };
+    const { gravados, affected } = run({
+      ym: DEZ,
+      entries,
+      changes: [
+        { recordId: A, to: "here" },
+        { recordId: B, to: "none" },
+      ],
+    });
+    expect(gravados).toEqual({});
+    expect(affected).toEqual([]);
+  });
+
+  it("não altera os lançamentos recebidos (quem grava é o chamador)", () => {
+    const original = inputs({ excluded: { f_v: [A] }, moved: { f_v: { [B]: DEZ } } });
+    const copia = structuredClone(original);
+    run({
+      ym: NOV,
+      entries: { [NOV]: original },
+      changes: [
+        { recordId: A, to: "here" },
+        { recordId: B, to: JAN },
+      ],
+    });
+    expect(original).toEqual(copia);
+  });
+
+  it("duas escolhas para o mesmo registro viram uma (a mais recente manda)", () => {
+    const out = applyRouteChanges({
+      factorIds: ["f_v"],
+      scope: ["f_v"],
+      ym: DEZ,
+      entries: [
+        {
+          ym: NOV,
+          inputs: inputs({ moved: { f_v: { [A]: DEZ } } }),
+          updatedAt: "2026-12-02T00:00:00Z",
+        },
+        {
+          ym: "2026-10",
+          inputs: inputs({ moved: { f_v: { [A]: JAN } } }),
+          updatedAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      changes: [{ recordId: A, to: JAN }],
+    });
+    const gravados = Object.fromEntries(out.inputsByMonth);
+    expect(gravados["2026-10"]).toEqual(inputs());
+    expect(gravados[NOV].moved).toEqual({ f_v: { [A]: JAN } });
+    expect(out.affected).toEqual([DEZ, JAN]);
+  });
+});

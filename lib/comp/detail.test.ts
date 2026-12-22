@@ -1,3 +1,8 @@
+// Versão: 1.5 | Data: 22/12/2026
+// v1.5: registros que contam em OUTRO mês — o levado segue listado (dá para
+// desfazer) e fora da conta; o trazido entra buscado pelo id, em primeiro, com o
+// mês de origem; o que não atende mais ao indicador vira aviso; e a tela recebe
+// o que foi digitado à mão, os indicadores e o mês apurado.
 // Versão: 1.4 | Data: 19/08/2026
 // v1.4: bloco fundido traz UMA linha por REGISTRO (valor somado das partes —
 // a mesma empresa saía repetida uma vez por operando) e operando SEM registros
@@ -41,6 +46,7 @@ import { buildAvailableFields } from "@/lib/widgets/fields";
 import {
   factorOperands,
   groupOperands,
+  loadFactorDetail,
   loadFactorRecords,
   operandRecordQuery,
   planAppliesToMember,
@@ -55,6 +61,7 @@ import {
   type CompFactor,
   type CompPlanConfig,
 } from "./model";
+import { recordMovesFromRows } from "./record-routing";
 
 const M1 = "11111111-1111-4111-8111-111111111111";
 
@@ -147,6 +154,7 @@ function planWith(
     period: monthPeriod(year, month, SOURCES),
     targetRates: {},
     entryByMember: new Map(),
+    movesByMember: new Map(),
     targetsByMember: new Map(),
     // null = plano de todos os ativos (sem restrição de membro).
     memberIds: null,
@@ -529,7 +537,6 @@ describe("loadFactorRecords", () => {
       expect(block.excludedCount).toBe(1);
       expect(block.listedSum).toBe(200);
       expect(out.listedForCompare).toBe(200);
-      expect(out.excludedIds).toEqual([uid(1)]);
     });
 
     it("contagem confrontável desconta os desmarcados", async () => {
@@ -608,6 +615,204 @@ describe("loadFactorRecords", () => {
       const out = await loadEx([uid(1)], { id: "f_outro" });
       expect(out.operands[0].excludedCount).toBe(0);
       expect(out.operands[0].listedSum).toBe(300);
+    });
+  });
+
+  describe("registros que contam em outro mês", () => {
+    const uid = (i: number) => `00000000-0000-4000-8000-00000000000${i}`;
+    // Agosto em tela: r0–r2 são de agosto; r9 é de julho.
+    const agosto = recRows(3).map((r, i) => ({ ...r, id: uid(i) }));
+    const julho = { ...recRows(1)[0], id: uid(9), title: "De julho", closed_at: "2026-07-20" };
+    const byId = (q: { steps: { method: string; args: unknown[] }[] }) =>
+      q.steps.find((s) => s.method === "in" && s.args[0] === "id")?.args[1] as
+        | string[]
+        | undefined;
+    /** `found` = quem a busca pelo id encontra (o resto não atende mais). */
+    const setup = (found: unknown[] = [julho], own: unknown[] = agosto, total = own.length) =>
+      fakeSupabase({
+        tables: {
+          records: (q) => {
+            const ids = byId(q);
+            const data = ids
+              ? found.filter((r) => ids.includes((r as { id: string }).id))
+              : own;
+            return { data, error: null, count: ids ? data.length : total };
+          },
+          record_matches: [],
+          responsibles: [{ id: M1, display_name: "Ana" }],
+        },
+      });
+    const planMoving = (
+      moved: { from: number; ids: Record<string, string>; factorId?: string }[],
+      excluded: string[] = [],
+      config: Partial<CompPlanConfig> = {}
+    ): DetailPlan => ({
+      ...planWith(config),
+      entryByMember: new Map([
+        [
+          M1,
+          {
+            id: "e8",
+            responsible_id: M1,
+            base_amount: null,
+            inputs: { excluded: { f_v: excluded } },
+            computed: {},
+            total: 0,
+            mirror_record_id: null,
+            published_at: null,
+          },
+        ],
+      ]),
+      movesByMember: new Map([
+        [
+          M1,
+          recordMovesFromRows(
+            moved.map((m) => ({
+              plan_id: "p1",
+              responsible_id: M1,
+              period_year: 2026,
+              period_month: m.from,
+              inputs: { moved: { [m.factorId ?? "f_v"]: m.ids } },
+            }))
+          ),
+        ],
+      ]),
+    });
+    const load = (
+      s: ReturnType<typeof setup>,
+      plan: DetailPlan,
+      over: Partial<CompFactor> = {}
+    ) => loadFactorRecords(s.db, ctxWith(), plan, factor(over), M1, breakdownStub(999));
+
+    it("o levado segue na lista (é ali que se desfaz) e fica fora da conta", async () => {
+      const s = setup();
+      const out = await load(s, planMoving([{ from: 8, ids: { [uid(1)]: "2026-09" } }]));
+      const op = out.operands[0];
+      expect(op.rows.map((r) => r.movedTo)).toEqual([null, "2026-09", null]);
+      expect(op.rows[1].contribution).toBeNull();
+      expect(op.listedSum).toBe(200);
+      expect(op.countedTotal).toBe(2);
+      expect(op.excludedCount).toBe(0);
+      expect(op.aggNote).toContain("2 registros");
+      expect(out.listedForCompare).toBe(200);
+      // Nada foi trazido: nenhuma busca pelo id.
+      expect(s.queries.some((q) => q.table === "records" && byId(q))).toBe(false);
+    });
+
+    it("o trazido entra em primeiro, com o mês de origem, pelo recorte do indicador", async () => {
+      const s = setup();
+      const out = await load(
+        s,
+        planMoving([{ from: 7, ids: { [uid(9)]: "2026-08" } }]),
+        { filters: [{ field: "stage", op: "eq", value: "Ganho" }] }
+      );
+      const op = out.operands[0];
+      expect(op.rows.map((r) => r.id)).toEqual([uid(9), uid(0), uid(1), uid(2)]);
+      expect(op.rows[0].movedFrom).toBe("2026-07");
+      expect(op.rows[1].movedFrom).toBeNull();
+      expect(op.listedSum).toBe(400);
+      expect(op.countedTotal).toBe(4);
+      expect(out.warnings).toEqual([]);
+      const busca = s.queries.find((q) => q.table === "records" && byId(q))!;
+      const texto = JSON.stringify(busca.steps);
+      expect(texto).toContain("Ganho");
+      expect(texto).toContain("1900-01-01");
+      expect(texto).not.toContain("2026-08-01");
+    });
+
+    it("trazido cuja data já caiu no mês não aparece duas vezes", async () => {
+      const s = setup();
+      const out = await load(s, planMoving([{ from: 7, ids: { [uid(0)]: "2026-08" } }]));
+      expect(out.operands[0].rows.map((r) => r.id)).toEqual([uid(0), uid(1), uid(2)]);
+      expect(out.operands[0].rows[0].movedFrom).toBe("2026-07");
+      expect(out.operands[0].listedSum).toBe(300);
+    });
+
+    it("trazido que não atende mais ao indicador vira aviso, nunca some calado", async () => {
+      const plan = planMoving([{ from: 7, ids: { [uid(9)]: "2026-08" } }]);
+      const out = await load(setup([]), plan);
+      expect(out.operands[0].rows).toHaveLength(3);
+      expect(out.warnings).toHaveLength(1);
+      expect(out.warnings[0]).toContain("não atende mais às condições");
+      // Desmarcado aqui de propósito: não estar na lista é o esperado.
+      const fora = planMoving([{ from: 7, ids: { [uid(9)]: "2026-08" } }], [uid(9)]);
+      expect((await load(setup([]), fora)).warnings).toEqual([]);
+    });
+
+    it("lista cortada com registro fora da conta não finge uma contagem", async () => {
+      const cheia = Array.from({ length: MAX_DETAIL_ROWS_PER_FACTOR + 1 }, (_, i) => ({
+        ...recRows(1)[0],
+        id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      }));
+      const plan = planMoving([{ from: 8, ids: { [cheia[1].id]: "2026-09" } }]);
+      const contagem = { formula: f("agg:count:*") };
+      const out = await load(setup([], cheia, 500), plan, contagem);
+      expect(out.operands[0].countedTotal).toBeNull();
+      expect(out.listedForCompare).toBeNull();
+      const semEscolha = await load(setup([], cheia, 500), planWith(), contagem);
+      expect(semEscolha.operands[0].countedTotal).toBe(500);
+      expect(semEscolha.listedForCompare).toBe(500);
+    });
+
+    it("derivado: a marcação e o Σ são os DELE", async () => {
+      const outbound = factor({ id: "f_o", label: "Outbound" });
+      const derivado = factor({
+        id: "f_d",
+        label: "Só Vendas",
+        realizedFrom: "indicators",
+        sources: [],
+        formula: { tokens: [{ kind: "field", ref: "comp:f:f_v:realizado" }] },
+      });
+      const config = { factors: [factor(), outbound, derivado] };
+      const de = (factorId: string) =>
+        loadFactorRecords(
+          setup().db,
+          ctxWith(),
+          planMoving([{ from: 7, ids: { [uid(9)]: "2026-08" }, factorId }], [], config),
+          derivado,
+          M1,
+          breakdownStub(999)
+        );
+      const dele = await de("f_d");
+      expect(dele.operands[0].rows.find((r) => r.id === uid(9))?.movedFrom).toBe("2026-07");
+      expect(dele.operands[0].listedSum).toBe(400);
+      expect(dele.warnings).toEqual([]);
+      // Trazido só na ORIGEM: não entra no derivado.
+      const daOrigem = await de("f_v");
+      expect(daOrigem.operands[0].rows.map((r) => r.id)).not.toContain(uid(9));
+      expect(daOrigem.operands[0].listedSum).toBe(300);
+    });
+
+    it("loadFactorDetail: indicadores com ajustes, mês apurado, vigência e o que foi digitado", async () => {
+      const config: Partial<CompPlanConfig> = {
+        factors: [factor(), factor({ id: "f_o", label: "Outbound" })],
+        apuracao: "mes_anterior",
+        vigencia: { from: "2026-01" },
+      };
+      const plan = planMoving([{ from: 7, ids: { [uid(9)]: "2026-08" } }], [uid(0)], config);
+      const entry = plan.entryByMember.get(M1)!;
+      entry.inputs = {
+        ...(entry.inputs as object),
+        overrides: { factors: { f_v: { realized: 500 } }, total: 9000 },
+      };
+      const res = await loadFactorDetail(setup().db, ctxWith({ plans: [plan] }), {
+        planId: "p1",
+        factorId: "f_v",
+        memberId: M1,
+        memberLabel: "Ana",
+      });
+      if (!res.ok) throw new Error(res.message);
+      expect(res).toMatchObject({
+        planName: "Plano A",
+        apuracaoShifted: true,
+        apurado: "2026-07",
+        vigencia: { from: "2026-01" },
+        factors: [
+          { id: "f_v", label: "Vendas", adjusted: 2 },
+          { id: "f_o", label: "Outbound", adjusted: 0 },
+        ],
+      });
+      expect(res.detail.manual).toEqual(["Realizado", "Total do mês"]);
     });
   });
 

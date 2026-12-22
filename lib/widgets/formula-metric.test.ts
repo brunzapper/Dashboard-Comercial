@@ -1,3 +1,5 @@
+// Versão: 1.4 | Data: 22/12/2026 (v1.4: extraLegs — parcelas com filtros e
+// período próprios somadas à basis)
 // Versão: 1.3 | Data: 03/10/2026 (v1.3: dublês de `goals` no formato da
 // leitura memoizada de lib/metas/resolve.ts v1.2 — lista por ano×métrica)
 // Versão: 1.2 | Data: 28/09/2026 (v1.2: filterAlternatives — basis dobrada
@@ -14,7 +16,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { Formula } from "@/lib/records/formulas";
-import { PERIOD_FIELD_SENTINEL, type PeriodBetweenValue } from "@/lib/widgets/period";
+import {
+  PERIOD_FIELD_SENTINEL,
+  type DashboardPeriod,
+  type PeriodBetweenValue,
+} from "@/lib/widgets/period";
 import { runCalculatedWidget } from "@/lib/widgets/formula-metric";
 import type { WidgetFilter } from "@/lib/widgets/types";
 import { fakeSupabase } from "@/tests/helpers/fake-supabase";
@@ -395,5 +401,124 @@ describe("filterAlternatives (união disjunta)", () => {
       filterAlternatives: alternatives,
     });
     expect(out.value).toBeNull();
+  });
+});
+
+// v1.4 (22/12/2026): parcelas com filtros e período próprios (Remuneração:
+// registro de outro mês que conta neste).
+describe("extraLegs (parcelas com período próprio)", () => {
+  const PERIOD: DashboardPeriod = {
+    field: "closed_at",
+    from: "2026-12-01",
+    to: "2026-12-31",
+  };
+  const ANY = { ...PERIOD, from: "1900-01-01", to: "2999-12-31" };
+  const legFilter: WidgetFilter = { field: "id", op: "in", value: ["r1"] };
+  const isLeg = (args: Record<string, unknown>) =>
+    ((args.p_filters ?? []) as WidgetFilter[]).some((x) => x.field === "id");
+  const from = (args: Record<string, unknown>) =>
+    String(
+      ((args.p_filters ?? []) as WidgetFilter[]).find(
+        (x) => x.field === "closed_at" && x.op === "gte"
+      )?.value
+    ).slice(0, 10);
+  const base = {
+    formula: {
+      tokens: [
+        { kind: "field" as const, ref: "agg:sum:value" },
+        { kind: "op" as const, op: "/" as const },
+        { kind: "field" as const, ref: "agg:count:*" },
+      ],
+    },
+    sources: ["deals"],
+    filters: [{ field: "stage", op: "eq", value: "ganho" }] as WidgetFilter[],
+    period: PERIOD,
+  };
+
+  it("cada parcela roda com os filtros e o período DELA e entra na basis (Σ/Σ)", async () => {
+    const { db, rpcCalls } = fakeSupabase({
+      rpc: {
+        run_widget_query: (args) => ({
+          data: [
+            isLeg(args)
+              ? { metric_1: 50, metric_2: 1 }
+              : { metric_1: 100, metric_2: 4 },
+          ],
+          error: null,
+        }),
+      },
+    });
+    const out = await runCalculatedWidget(db, {
+      ...base,
+      extraLegs: [{ filters: [legFilter], period: ANY }],
+    });
+    // (100 + 50) / (4 + 1) — somar as razões daria 25 + 50.
+    expect(out.value).toBe(30);
+    expect(rpcCalls).toHaveLength(2);
+    const main = rpcCalls.find((c) => !isLeg(c.args))!;
+    const leg = rpcCalls.find((c) => isLeg(c.args))!;
+    expect(from(main.args)).toBe("2026-12-01");
+    expect(from(leg.args)).toBe("1900-01-01");
+    // A parcela NÃO herda os filtros da consulta: quem a monta diz quais são.
+    expect(leg.args.p_filters).not.toContainEqual(base.filters[0]);
+  });
+
+  it("parcela sem registro nenhum soma zero, não apaga o resultado", async () => {
+    const { db } = fakeSupabase({
+      rpc: {
+        run_widget_query: (args) => ({
+          data: [
+            isLeg(args)
+              ? { metric_1: null, metric_2: 0 }
+              : { metric_1: 100, metric_2: 4 },
+          ],
+          error: null,
+        }),
+      },
+    });
+    const out = await runCalculatedWidget(db, {
+      ...base,
+      extraLegs: [{ filters: [legFilter], period: ANY }],
+    });
+    expect(out.value).toBe(25);
+  });
+
+  it("soma-se às alternativas de crédito e, vazia, não custa consulta", async () => {
+    const { db, rpcCalls } = fakeSupabase({
+      rpc: { run_widget_query: () => ({ data: [{ metric_1: 10 }], error: null }) },
+    });
+    const alternativas: WidgetFilter[][] = [
+      [{ field: "custom:canal", op: "eq", value: "A" }],
+      [{ field: "custom:canal", op: "is_null" }],
+    ];
+    const formula = f("agg:sum:value");
+    const com = await runCalculatedWidget(db, {
+      ...base,
+      formula,
+      filterAlternatives: alternativas,
+      extraLegs: alternativas.map((a) => ({ filters: [...a, legFilter], period: ANY })),
+    });
+    expect(com.value).toBe(40);
+    expect(rpcCalls).toHaveLength(4);
+    const sem = await runCalculatedWidget(db, { ...base, formula, extraLegs: [] });
+    expect(sem.value).toBe(10);
+    expect(rpcCalls).toHaveLength(5);
+  });
+
+  it("falha na consulta da parcela derruba o cálculo (nunca um valor pela metade)", async () => {
+    const { db } = fakeSupabase({
+      rpc: {
+        run_widget_query: (args) =>
+          isLeg(args)
+            ? { data: null, error: { message: "boom" } }
+            : { data: [{ metric_1: 100, metric_2: 4 }], error: null },
+      },
+    });
+    await expect(
+      runCalculatedWidget(db, {
+        ...base,
+        extraLegs: [{ filters: [legFilter], period: ANY }],
+      })
+    ).rejects.toThrow("boom");
   });
 });

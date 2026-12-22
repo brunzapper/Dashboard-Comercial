@@ -1,4 +1,5 @@
-<!-- Versão: 4.4 | Data: 09/12/2026 -->
+<!-- Versão: 4.5 | Data: 22/12/2026 -->
+<!-- v4.5 (22/12/2026): §4.18 — Remuneração: registro que conta em OUTRO mês (`inputs.moved`, `lib/comp/record-routing.ts`, `extraLegs`) e o caminho à vista (botão "Registros"); invariante 26. -->
 <!-- v4.4 (09/12/2026): §4.8 — "Agrupar período" com sub-base: data da sub, escopo por busca própria, sem contagem dupla. -->
 <!-- v4.3 (09/12/2026): §4.8 — campo Sim/Não em filtro é LISTA (true/false); aviso de literal na fórmula. -->
 <!-- v4.2 (08/12/2026): §4.8 — operando com escopo de sub com grupo OU deixa de degradar (condição `or`). -->
@@ -4410,10 +4411,12 @@ total opcional por plano.
   **Detalhamento por REGISTRO — tela e planilha do mesmo núcleo (payload v3,
   16/08/2026).** A pergunta "quais registros compõem o realizado deste
   membro × fator × mês" tem um dono só: `lib/comp/detail.ts`. Ele serve o
-  painel de conferência da tela (`comp-detail-panel.tsx` sobre
-  `detail-actions.ts` — gates sessão/área/**admin**; gatilhos no Realizado
-  dos cards da Visão geral e da grade de Lançamentos, este por ÍCONE próprio
-  no hover porque o duplo-clique da célula já é o override manual) e as abas
+  painel "Registros que contam" da tela (`comp-detail-panel.tsx` sobre
+  `detail-actions.ts` — gates sessão/área/**admin**; abre pelo botão
+  "Registros" que cada pessoa tem na grade de Lançamentos e nos cards da Visão
+  geral, `records-button.tsx`, sempre à vista e com a contagem de ajustes — e
+  também pelo Realizado, na grade por ÍCONE próprio porque o duplo-clique da
+  célula já é o override manual) e as abas
   `Det-<Nome>` do export (`lib/export/comp-detail-sheet.ts`). Tela e planilha
   nunca divergem porque o recorte nasce num choke point único,
   `factorRecordQuery`, que ESPELHA o que `recomputePlanMonth` manda ao
@@ -4434,21 +4437,48 @@ total opcional por plano.
   filtro em campo que o modo lista descarta (`listFilterFieldSupported`,
   exportado ao lado do `filterColumn` que o derruba) e operando que agrega um
   campo `unified:`/`match:` (bloco sem Σ, em vez de um número errado).
-  **Registros DESMARCADOS (27/11/2026):** o admin desmarca, no painel,
-  registros que não devem contar para aquele membro × fator × mês. A lista
-  vive no LANÇAMENTO (`comp_entries.inputs.excluded[factorId]` — ids UUID,
-  teto `MAX_EXCLUDED_PER_FACTOR`; dado do mês, nunca do plano) e é escrita SÓ
-  por `saveExcludedRecords`, que grava e recalcula aquele membro
-  (`recomputePlanMonth` com `memberIds`). O engine tira os registros do
-  realizado com um `id neq` por registro (`excludedRecordFilters`, dono
-  único em `model.ts`), na MESMA consulta — o RPC aceita `id` desde a 0153 e
-  não tem "not in"; RPCs INTOCADOS. Como o realizado muda, a comissão que o
-  fator dispara ou embasa muda junto. A listagem NÃO aplica a exclusão (é ela
-  que permite remarcar): cada linha leva `excluded`, fica fora do Σ e do
-  "Vale", e a contagem confrontada a desconta (lista truncada com
-  desmarcados não confronta). O painel grava a partir de `excludedIds` (lista
-  COMPLETA), nunca só das linhas visíveis; a aba `Det-<Nome>` omite os
-  desmarcados e diz quantos saíram (`detailExcludedNote`).
+  **Em que mês cada registro conta (27/11/2026; outro mês em 22/12/2026):**
+  por padrão todo registro conta no mês da data dele. No painel, por
+  indicador, o admin pode dizer que um registro NÃO CONTA ou que conta em
+  OUTRO MÊS. A regra tem um dono só, `lib/comp/record-routing.ts` (puro:
+  engine, detalhamento, gravação e tela derivam dele), e a escolha é dado do
+  LANÇAMENTO, nunca do plano: `comp_entries.inputs.excluded[factorId]` = ids
+  UUID que não contam naquele mês (teto `MAX_EXCLUDED_PER_FACTOR`) e
+  `inputs.moved[factorId]` = `{ id: "AAAA-MM" }`, guardado no lançamento de
+  ORIGEM, onde a escolha foi feita (teto `MAX_MOVED_PER_FACTOR`). O mês é
+  sempre o do LANÇAMENTO, nunca o apurado. *Cálculo:* registro levado conta SÓ
+  no destino, seja qual for a data dele. A consulta de um mês pula os
+  desmarcados, os levados daqui E os trazidos para cá (um `id neq` por
+  registro, `skipRecordFilters`, na MESMA consulta — o RPC aceita `id` desde a
+  0153 e não tem "not in"); os trazidos entram numa parcela à parte
+  (`runCalculatedWidget` → `extraLegs`), buscados pelo id, com as mesmas
+  condições do indicador e da pessoa e sem recorte de mês (`anyMonthPeriod`,
+  que segue sendo um período para a coluna de data por fonte e a regra 0052
+  valerem). As parcelas se somam na BASIS, nunca no valor da fórmula — uma
+  razão continua saindo Σ/Σ. Pular também os trazidos é o que evita a conta em
+  dobro quando a data do registro é corrigida para dentro do mês de destino. O
+  recompute lê os movimentos de QUALQUER mês do plano (`loadRecordMoves` — é o
+  destino que precisa saber o que foi levado para ele) e, se essa leitura
+  falha, NÃO calcula: seguir sem ela pagaria o registro no mês errado. Sem
+  escolha nenhuma, as consultas são as de antes; RPCs INTOCADOS. Como o
+  realizado muda, a comissão que o fator dispara ou embasa muda junto.
+  *Gravação:* SÓ por `saveRecordRoutes` → `saveRecordRouting`
+  (`record-routing-save.ts`), que recebe o DELTA (só os registros mexidos, então
+  nada fora da tela se perde), reescreve a escolha original em vez de empilhar
+  outra, recusa destino fora da vigência do plano (o registro não contaria em
+  lugar nenhum) e recalcula aquela pessoa em cada mês AFETADO que já tem número.
+  Mês de destino ainda sem cálculo volta em `pending` (a escolha está guardada e
+  entra quando ele for calculado) e mês já publicado em `republish` (o espelho
+  só muda ao publicar de novo) — a tela diz os três. Com mais de um indicador
+  ela PERGUNTA se a escolha vale para todos ou só para aquele, sem nada
+  pré-marcado: o efeito em dinheiro é diferente (ver o derivado, abaixo).
+  *Listagem:* NÃO esconde quem não conta (é ela que permite desfazer). Cada
+  linha leva `excluded`/`movedTo`/`movedFrom`, fica fora do Σ e do "Vale", e a
+  contagem confrontada é a de quem CONTA (`countedTotal`; lista truncada com
+  registro fora da conta não confronta). Os trazidos vêm primeiro; um trazido
+  que não atende mais às condições do indicador vira aviso, nunca some calado. A
+  aba `Det-<Nome>` omite quem não conta e diz quantos saíram, para onde foram e
+  de onde vieram. Levar um registro para o mês de OUTRO plano não existe.
   **Indicador DERIVADO (27/11/2026):** `factor.realizedFrom = "indicators"`
   troca a origem do realizado — em vez de consultar registros, a `formula` do
   fator é uma conta de contexto "record" sobre o realizado EFETIVO (override
@@ -4478,9 +4508,10 @@ total opcional por plano.
   desmarcado sai SÓ do indicador onde se clicou (`inputs.excluded[factorId]`;
   o "*" `EXCLUDED_ALL_KEY` gravado naquela versão é legado que vale para
   todos e o save o desfaz), e o derivado lê cada origem pelo recorte DELA com
-  os desmarcados DO DERIVADO — o engine grava esse valor em
-  `computed.realized[derivedOriginKey(D, O)]` (só consulta de novo quando os
-  conjuntos diferem; iguais reaproveitam). Desmarcar no Outbound tira a venda
+  as escolhas DO DERIVADO (o que não conta e o que conta em outro mês) — o
+  engine grava esse valor em `computed.realized[derivedOriginKey(D, O)]` (só
+  consulta de novo quando as escolhas diferem, `sameRoute`; iguais
+  reaproveitam). Desmarcar no Outbound tira a venda
   do pagamento de 50% e a mantém no atingimento de Totais, sem devolvê-la ao
   "sem Outbound"; override de uma origem também não vaza mais. No
   detalhamento a composição usa o valor CRU das origens e a marcação do
@@ -7888,7 +7919,12 @@ principalmente — para mantenedores humanos.
     `loadTargetsByMember`/`loadTargetRatesForConfig` + `monthPeriod` do
     recompute + key de goals do `saveTarget` — NUNCA desloque no call site
     (dupla conversão lê M-2) e NUNCA desloque entry/espelho (ficam no mês de
-    pagamento); o save do editor RE-EMITE a chave como o presetKey.
+    pagamento); o save do editor RE-EMITE a chave como o presetKey. Em que mês
+    cada registro conta (`inputs.excluded`/`inputs.moved`) tem regra ÚNICA em
+    `lib/comp/record-routing.ts`: registro levado conta SÓ no destino, então a
+    janela do mês pula também os trazidos e eles entram uma vez, pelo id, como
+    `extraLegs` somadas na basis; escrita SÓ por `saveRecordRoutes`, e falha ao
+    ler os movimentos aborta o recompute.
 
 27. **Filtros de relação por NOME se resolvem no ENGINE, antes do canon
     (§4.10).** Valor não-UUID em filtro de `responsible_id`/`operation_id`

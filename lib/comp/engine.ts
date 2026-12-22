@@ -1,3 +1,12 @@
+// Versão: 2.1 | Data: 22/12/2026
+// v2.1 (22/12/2026): CONTAR EM OUTRO MÊS. O recompute lê os movimentos de
+// registros do plano (inputs.moved de QUALQUER mês — é o destino que precisa
+// saber o que foi levado para ele) e cada indicador segue a rota de
+// lib/comp/record-routing.ts: a consulta do mês pula os desmarcados, os levados
+// e os trazidos, e os trazidos entram como parcela extra (extraLegs) buscada
+// pelo id, com o MESMO recorte do indicador e da pessoa e sem recorte de mês.
+// O derivado usa a rota DELE sobre cada origem, como já fazia com os
+// desmarcados. Sem movimento nenhum, as consultas são as de antes.
 // Versão: 2.0 | Data: 28/11/2026
 // v2.0: desmarcados de volta POR INDICADOR, e o derivado ganha consultas
 // próprias: cada origem é lida de novo com os desmarcados DO DERIVADO
@@ -96,16 +105,26 @@ import {
   monthPeriod,
   derivedOriginKey,
   derivedSourceFactorIds,
-  excludedRecordIds,
-  excludedRecordFilters,
   isDerivedFactor,
   parseCompEntryInputs,
   parseCompPlanConfig,
   resolveOperationMembers,
+  ymKey,
   type CompComputedRaw,
   type CompFactor,
   type CompPlanConfig,
 } from "./model";
+import {
+  anyMonthPeriod,
+  factorRoute,
+  loadRecordMoves,
+  movesByMember,
+  onlyRecordsFilter,
+  routeIncludeIds,
+  sameRoute,
+  skipRecordFilters,
+  type RecordMove,
+} from "./record-routing";
 
 // Teto defensivo de consultas por recompute (membros × fatores).
 export const MAX_RECOMPUTE_CELLS = 400;
@@ -394,8 +413,8 @@ export async function recomputePlanMonth(
     year: number;
     month: number;
     orgId: string | null;
-    // Recalcula SÓ estes membros (ids canônicos) — o "Aplicar" dos registros
-    // desmarcados mexe num lançamento só e não deve pagar a matriz inteira.
+    // Recalcula SÓ estes membros (ids canônicos) — o "Aplicar" da tela de
+    // registros mexe numa pessoa só e não deve pagar a matriz inteira.
     // Ausente = todos, como sempre.
     memberIds?: string[];
   }
@@ -411,7 +430,7 @@ export async function recomputePlanMonth(
     return { ok: false, message: "O plano não tem fatores." };
   }
 
-  const [sources, correspondences, fieldsRes, rates, canon, respRes, entriesRes, opScopes] =
+  const [sources, correspondences, fieldsRes, rates, canon, respRes, entriesRes, opScopes, moves] =
     await Promise.all([
       loadSources(supabase, opts.orgId),
       loadCorrespondences(supabase, opts.orgId),
@@ -437,7 +456,20 @@ export async function recomputePlanMonth(
       config.memberOperationIds?.length
         ? loadOperationScopes(supabase, config.memberOperationIds)
         : Promise.resolve(new Map<string, OperationScope>()),
+      // Registros que contam em outro mês. Falhar aqui PARA o recálculo: sem
+      // eles, o registro levado voltaria a contar no mês errado em silêncio.
+      loadRecordMoves(supabase, {
+        planIds: [opts.plan.id],
+        ...(opts.memberIds ? { memberIds: opts.memberIds } : {}),
+      }).catch((): RecordMove[] | null => null),
     ]);
+  if (!moves) {
+    return {
+      ok: false,
+      message:
+        "Não deu para ler os registros que contam em outro mês. Tente recalcular de novo.",
+    };
+  }
   const allFields = (fieldsRes.data ?? []) as FieldDefinition[];
   const allResponsibles = (respRes.data ?? []) as {
     id: string;
@@ -483,35 +515,56 @@ export async function recomputePlanMonth(
   const runLimited = createTaskLimiter(WIDGET_TASK_CONCURRENCY);
   const nowIso = new Date().toISOString();
   let queryErrors = 0;
-  // Antes das consultas: os registros desmarcados do lançamento entram no
-  // recorte de cada fator.
+  // Antes das consultas: os registros desmarcados do lançamento e os que mudam
+  // de mês entram no recorte de cada fator (record-routing.ts).
   const entryByMember = new Map(entries.map((e) => [e.responsible_id, e]));
+  const movesOf = movesByMember(moves);
+  const ym = ymKey(opts.year, opts.month);
 
   // Uma consulta por membro×fator; falha de UMA célula isola (realized null +
   // errors[fid]) — os demais fatores do membro seguem valendo.
   const perMember = await Promise.all(
     members.map(async (member) => {
       const memberInputs = parseCompEntryInputs(entryByMember.get(member.id)?.inputs);
+      const memberMoves = movesOf.get(member.id) ?? [];
+      const routeOf = (factorId: string) =>
+        factorRoute({ inputs: memberInputs, moves: memberMoves, factorId, ym });
       const realized: Record<string, number | null> = {};
       const errors: Record<string, string> = {};
-      // Consulta do realizado de UM indicador de registros, com os desmarcados
-      // de `exclusionsOf` (o próprio, ou o derivado que o lê como origem).
+      // Consulta do realizado de UM indicador de registros, com a rota de
+      // `routedBy` (o próprio, ou o derivado que o lê como origem).
       const queryFactor = async (
         factor: (typeof config.factors)[number],
-        exclusionsOf: string
+        routedBy: string
       ): Promise<{ value: number | null } | { error: string }> => {
         const scope = memberScopeFor(factor, member.id, canon, nameById);
         if ("error" in scope) return { error: scope.error };
         // Uma alternativa (o caso clássico) entra direto nos filtros — a
         // consulta sai idêntica à de antes; 2+ viram filterAlternatives.
         const single = scope.alternatives.length === 1;
-        // Desmarcados ficam no recorte BASE: valem para toda alternativa de
-        // crédito (o choke point faz E de `filters` com cada uma).
+        const route = routeOf(routedBy);
+        // Os que não contam por aqui ficam no recorte BASE: valem para toda
+        // alternativa de crédito (o choke point faz E de `filters` com cada
+        // uma).
         const filters: WidgetFilter[] = [
           ...(factor.filters ?? []),
           ...(single ? scope.alternatives[0] : []),
-          ...excludedRecordFilters(memberInputs, exclusionsOf),
+          ...skipRecordFilters(route),
         ];
+        // Trazidos de outro mês: uma parcela por alternativa de crédito, com as
+        // mesmas condições — registro que deixou de atendê-las não conta.
+        const brought = routeIncludeIds(route);
+        const extraLegs =
+          brought.length === 0
+            ? []
+            : scope.alternatives.map((memberFilters) => ({
+                filters: [
+                  ...(factor.filters ?? []),
+                  ...memberFilters,
+                  onlyRecordsFilter(brought),
+                ],
+                period: anyMonthPeriod(period),
+              }));
         try {
           const res = await runCalculatedWidget(rpcClient, {
             formula: factor.formula,
@@ -519,6 +572,7 @@ export async function recomputePlanMonth(
             sourceDefs: sources,
             filters,
             ...(single ? {} : { filterAlternatives: scope.alternatives }),
+            ...(extraLegs.length > 0 ? { extraLegs } : {}),
             period,
             correspondences,
             currencyMode: "fixed",
@@ -545,11 +599,9 @@ export async function recomputePlanMonth(
           })
         )
       );
-      // Derivado: cada origem COMO O DERIVADO A VÊ — os desmarcados dele, não
-      // os da origem. Mesmo conjunto de desmarcados ⇒ reaproveita o realizado
-      // da origem (nenhuma consulta a mais no caso comum).
-      const sameSet = (a: string[], b: string[]) =>
-        a.length === b.length && a.every((x) => b.includes(x));
+      // Derivado: cada origem COMO O DERIVADO A VÊ — a rota dele (desmarcados e
+      // registros de outro mês), não a da origem. Mesma rota ⇒ reaproveita o
+      // realizado da origem (nenhuma consulta a mais no caso comum).
       await Promise.all(
         config.factors.filter(isDerivedFactor).flatMap((derived) =>
           derivedSourceFactorIds(derived).map((originId) =>
@@ -557,12 +609,7 @@ export async function recomputePlanMonth(
               const origin = config.factors.find((f) => f.id === originId);
               if (!origin || isDerivedFactor(origin)) return;
               const key = derivedOriginKey(derived.id, origin.id);
-              if (
-                sameSet(
-                  excludedRecordIds(memberInputs, derived.id),
-                  excludedRecordIds(memberInputs, origin.id)
-                )
-              ) {
+              if (sameRoute(routeOf(derived.id), routeOf(origin.id))) {
                 realized[key] = realized[origin.id] ?? null;
                 return;
               }

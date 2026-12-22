@@ -1,3 +1,9 @@
+// Versão: 2.4 | Data: 22/12/2026
+// v2.4 (22/12/2026): filtro por `id` do registro no caminho simples — era
+//   descartado em SILÊNCIO (coluna fora da whitelist) e a consulta devolvia
+//   tudo. O detalhamento da Remuneração busca assim os registros trazidos de
+//   outro mês. Só o caminho simples: busca textual (ilike), grupo OU e membros
+//   unificados seguem sem `id` (filterColumn intocado).
 // Versão: 2.3 | Data: 10/10/2026
 // v2.3 (10/10/2026): filtro "Tem tarefa" (`task:`) no modo lista/kanban — vira
 //   embutido `tasks!inner()` com o predicado de lib/tasks/task-filter-resolve.ts.
@@ -134,7 +140,13 @@ export function listFilterFieldSupported(field: string): boolean {
   if (field.startsWith("unified:")) return true;
   // Grupo OU (0158): as alternativas são conferidas por postgrestOrFilter.
   if (field === OR_FILTER_FIELD) return true;
-  return filterColumn(field) !== null;
+  return simpleFilterColumn(field) !== null;
+}
+
+// Caminho SIMPLES (uma coluna, um operador): aceita também o `id` do registro,
+// como o ramo de filtro dos RPCs (0153).
+function simpleFilterColumn(field: string): string | null {
+  return field === "id" ? "id" : filterColumn(field);
 }
 
 // Condição de UMA coluna na sintaxe de `.or()` do PostgREST para um operador do
@@ -428,7 +440,7 @@ function buildRecordListQuery(
       if (groups.length > 0) q = q.or(groups.join(","));
       continue;
     }
-    const col = filterColumn(f.field);
+    const col = simpleFilterColumn(f.field);
     if (!col) continue;
     {
       // Filtro simples com alvo: vira `.or(pass-through, condição)`. Limitação

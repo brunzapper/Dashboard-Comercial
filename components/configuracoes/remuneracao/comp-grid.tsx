@@ -1,3 +1,8 @@
+// Versão: 2.0 | Data: 22/12/2026 (v2.0: o caminho dos REGISTROS fica à vista —
+// botão "Registros" ao lado de cada pessoa (com quantos fogem do padrão) e a
+// frase que o explica acima da tabela; o ícone do Realizado deixou de aparecer
+// só ao passar o mouse. Antes, tirar um registro da conta dependia de achar um
+// ícone escondido.)
 // Versão: 1.9 | Data: 28/11/2026 (v1.9: colunas RELEVANTES por indicador —
 // factorGridColumns (lib/comp/grid-columns.ts): Meta/Ating. só onde o
 // atingimento entra em conta, Valor só com peso, e Remun. (faixa aplicada) +
@@ -88,6 +93,7 @@ import {
   planCoversMonth,
   resolveOperationMembers,
   vigenciaLabel,
+  ymKey,
   type CompBonus,
   type CompCommissionBlockBreakdown,
   type CompCommissionBreakdown,
@@ -108,11 +114,17 @@ import {
   saveTarget,
   type EntryPatch,
 } from "@/app/(app)/operacao/remuneracao/actions";
+import {
+  adjustedRecordIds,
+  movesByMember,
+  type RecordMove,
+} from "@/lib/comp/record-routing";
 import { TargetRangePopover } from "./target-range-popover";
 import {
   CompDetailPanel,
   type CompDetailTarget,
 } from "./comp-detail-panel";
+import { RecordsButton, RecordsHint } from "./records-button";
 import type {
   CompEntryClientRow,
   CompPlanClientRow,
@@ -151,6 +163,9 @@ export interface CompGridProps {
   // Moeda do alvo → R$/unidade no trimestre do mês (resolveTargetRates no
   // server) — computeEntry é puro e nunca consulta cotação sozinho.
   targetRates: Record<string, number | null>;
+  // Registros deste plano que contam em outro mês (de qualquer lançamento): o
+  // mês que RECEBEU um registro também precisa mostrar que tem ajuste.
+  recordMoves: RecordMove[];
 }
 
 // Estado local por linha (otimista — o servidor re-deriva e o refresh da page
@@ -195,6 +210,31 @@ export function CompGrid(props: CompGridProps) {
     () => new Map(props.entries.map((e) => [e.responsible_id, e])),
     [props.entries]
   );
+  // Do que está GRAVADO (entries), não do rascunho das células: só a tela de
+  // registros muda isto, e ela grava antes de voltar.
+  const adjustedByMember = useMemo(() => {
+    const moves = movesByMember(props.recordMoves);
+    const factorIds = props.config.factors.map((f) => f.id);
+    const ym = ymKey(props.year, props.month);
+    return new Map(
+      members.map((m) => [
+        m.id,
+        adjustedRecordIds({
+          inputs: parseCompEntryInputs(entryByMember.get(m.id)?.inputs),
+          moves: moves.get(m.id) ?? [],
+          ym,
+          factorIds,
+        }).size,
+      ])
+    );
+  }, [
+    members,
+    entryByMember,
+    props.recordMoves,
+    props.config,
+    props.year,
+    props.month,
+  ]);
 
   // Estado editável (semente = dados da page; regenera quando o server refaz).
   const [rows, setRows] = useState<Map<string, RowState>>(() => seed());
@@ -375,6 +415,8 @@ export function CompGrid(props: CompGridProps) {
         ) : null}
       </div>
 
+      <RecordsHint />
+
       <div className="overflow-x-auto rounded-md border">
         {/* Colunas físicas do header acima: Responsável + Base + 4 por fator
             + Comissão (se houver) + Bônus + Total — a linha de detalhe usa a
@@ -443,6 +485,7 @@ export function CompGrid(props: CompGridProps) {
                 colCount={colCount}
                 columnsByFactor={columnsByFactor}
                 targetRates={props.targetRates}
+                adjusted={adjustedByMember.get(member.id) ?? 0}
                 entry={entryByMember.get(member.id) ?? null}
                 row={rows.get(member.id) ?? null}
                 onRow={(patch) => patchRow(member.id, patch)}
@@ -543,6 +586,8 @@ function GridRow(props: {
   colCount: number;
   columnsByFactor: Map<string, FactorGridColumn[]>;
   targetRates: Record<string, number | null>;
+  /** Registros que fogem do padrão neste mês. */
+  adjusted: number;
   entry: CompEntryClientRow | null;
   row: { baseAmount: number | null; inputs: CompEntryInputs; targets: Record<string, number | null> } | null;
   onRow: (patch: Partial<{ baseAmount: number | null; inputs: CompEntryInputs }>) => void;
@@ -594,6 +639,13 @@ function GridRow(props: {
             <TooltipContent>{inputs.note}</TooltipContent>
           </Tooltip>
         ) : null}
+        <div className="mt-1">
+          <RecordsButton
+            memberLabel={props.member.label}
+            adjusted={props.adjusted}
+            onClick={() => props.onOpenDetail(config.factors[0].id)}
+          />
+        </div>
       </TableCell>
       {/* Base: digitada; vazia herda o default do plano (itálico). */}
       <EditableCell
@@ -829,7 +881,7 @@ function FactorCells(props: {
       />
       ) : null}
       <EditableCell
-        className={`group ${edge("realized")}`}
+        className={edge("realized")}
         display={
           <span className="inline-flex items-center gap-1">
             {/* Conferência dos registros: BOTÃO próprio (o duplo-clique da
@@ -838,7 +890,7 @@ function FactorCells(props: {
               type="button"
               aria-label="Ver os registros que compõem este realizado"
               title="Ver os registros que compõem este realizado"
-              className="text-muted-foreground hover:text-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              className="text-muted-foreground hover:text-foreground"
               onDoubleClick={(e) => e.stopPropagation()}
               onClick={() => props.onOpenDetail()}
             >

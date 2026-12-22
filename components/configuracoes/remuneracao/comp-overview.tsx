@@ -1,3 +1,8 @@
+// Versão: 1.4 | Data: 22/12/2026
+// v1.4 (22/12/2026): cada cartão tem o botão "Registros" (com quantos fogem do
+// padrão) e a frase que explica o caminho fica no topo — é a primeira tela que
+// o admin abre, e dali já se tira um registro da conta ou se leva para outro
+// mês.
 // Versão: 1.3 | Data: 16/08/2026
 // v1.3: CONFERÊNCIA por registro — o Realizado de cada fator dos cards abre o
 // CompDetailPanel (instância ÚNICA içada aqui; os cards só apontam o alvo),
@@ -42,9 +47,15 @@ import {
   parseCompPlanConfig,
   planCoversMonth,
   resolveOperationMembers,
+  ymKey,
   type CompComputedRaw,
   type CompPlanConfig,
 } from "@/lib/comp/model";
+import {
+  adjustedRecordIds,
+  movesByMember,
+  type RecordMove,
+} from "@/lib/comp/record-routing";
 import { MONTH_LABELS } from "@/lib/date/month-labels";
 import { compReportCsv, type CompStatementInput } from "@/lib/export/comp";
 import { buildCsv, csvFilename, downloadCsv } from "@/lib/export/csv";
@@ -62,6 +73,7 @@ import {
   type CompReportCard,
   type CompReportSection,
 } from "./comp-report-print";
+import { RecordsHint } from "./records-button";
 import { SheetsExportButton } from "./sheets-export-button";
 import type {
   CompEntryClientRow,
@@ -81,6 +93,8 @@ export interface CompOverviewProps {
   // plano → membro → factorId → alvo (server, já dobrado p/ canônicos).
   targetsByPlan: Record<string, Record<string, Record<string, number | null>>>;
   targetRatesByPlan: Record<string, Record<string, number | null>>;
+  // Registros que contam em outro mês, de todos os planos em tela.
+  recordMoves: RecordMove[];
   responsibles: { id: string; label: string }[];
   operationMembersById: Record<string, string[]>;
   year: number;
@@ -97,6 +111,8 @@ interface OverviewCell {
   member: { id: string; label: string };
   entry: (CompEntryClientRow & { plan_id: string }) | null;
   total: number | null;
+  /** Registros que fogem do padrão neste mês. */
+  adjusted: number;
 }
 
 function useGroupPref() {
@@ -154,6 +170,7 @@ export function CompOverview(props: CompOverviewProps) {
     );
     const out: OverviewCell[] = [];
     const invalid: CompPlanClientRow[] = [];
+    const ym = ymKey(props.year, props.month);
     for (const plan of props.plans.filter((p) => p.active)) {
       const config = parseCompPlanConfig(plan.config);
       if (!config) {
@@ -178,6 +195,10 @@ export function CompOverview(props: CompOverviewProps) {
       )
         .slice()
         .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+      const planMoves = movesByMember(
+        props.recordMoves.filter((m) => m.planId === plan.id)
+      );
+      const factorIds = config.factors.map((f) => f.id);
       for (const member of members) {
         const entry = entryByKey.get(`${plan.id}:${member.id}`) ?? null;
         let total: number | null = null;
@@ -193,7 +214,13 @@ export function CompOverview(props: CompOverviewProps) {
             props.targetRatesByPlan[plan.id] ?? {}
           ).total;
         }
-        out.push({ plan, config, member, entry, total });
+        const adjusted = adjustedRecordIds({
+          inputs: parseCompEntryInputs(entry?.inputs),
+          moves: planMoves.get(member.id) ?? [],
+          ym,
+          factorIds,
+        }).size;
+        out.push({ plan, config, member, entry, total, adjusted });
       }
     }
     return { cells: out, invalidPlans: invalid };
@@ -204,6 +231,7 @@ export function CompOverview(props: CompOverviewProps) {
     props.operationMembersById,
     props.targetsByPlan,
     props.targetRatesByPlan,
+    props.recordMoves,
     props.year,
     props.month,
   ]);
@@ -317,6 +345,8 @@ export function CompOverview(props: CompOverviewProps) {
         targets={props.targetsByPlan[c.plan.id]?.[c.member.id] ?? {}}
         targetRates={props.targetRatesByPlan[c.plan.id] ?? {}}
         title={title}
+        memberLabel={c.member.label}
+        adjusted={c.adjusted}
         onOpenFactorDetail={(factorId) =>
           setDetailTarget({
             planId: c.plan.id,
@@ -418,6 +448,8 @@ export function CompOverview(props: CompOverviewProps) {
           </span>
         </span>
       </div>
+
+      <RecordsHint />
 
       {invalidPlans.map((p) => (
         <p key={p.id} className="text-destructive text-sm">

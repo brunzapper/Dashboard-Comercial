@@ -1,3 +1,11 @@
+// Versão: 4.0 | Data: 22/12/2026
+// v4.0 (22/12/2026): `extraLegs` — PARCELAS com filtros e período PRÓPRIOS,
+//   somadas à basis da consulta. É como a Remuneração faz um registro de outro
+//   mês contar neste (lib/comp/record-routing.ts): a parcela o busca pelo id,
+//   sem recorte de mês, e a basis é dobrada pelo mesmo foldAlternativeBases das
+//   alternativas (tudo soma/contagem, então até razão sai exata). Metas, base
+//   manual e períodos de comparação seguem sendo os da INVOCAÇÃO — a parcela só
+//   traz registros. Sem parcelas, o caminho é o de antes. RPCs intocados.
 // Versão: 3.9 | Data: 10/10/2026
 // v3.9 (10/10/2026): filtro "Tem tarefa" (`task:`) resolvido no choke point da
 //   basis (resolveTaskFilters), como no runWidget.
@@ -152,6 +160,10 @@ export interface CalcInput {
   // `filters`). Contrato do caller: nenhuma linha casa duas alternativas —
   // senão ela seria contada duas vezes. Ausente/vazio = só `filters`.
   filterAlternatives?: WidgetFilter[][];
+  // v4.0: parcelas somadas à consulta, cada uma com filtros e período PRÓPRIOS
+  // (não herdam `filters`/`period`). Mesmo contrato das alternativas: nenhuma
+  // linha pode casar a consulta E uma parcela, senão contaria duas vezes.
+  extraLegs?: { filters: WidgetFilter[]; period: DashboardPeriod | null }[];
   period?: DashboardPeriod | null;
   // Correspondências CRUAS (não o mapa global): o mapa do RPC é montado aqui,
   // escopado às fontes efetivas da consulta (correspondenceMapForSources) —
@@ -286,10 +298,11 @@ export async function runCalculatedWidget(
 
   // Agrupamento de responsáveis (0101): mesmo choke point do engine — filtros
   // responsible_id expandem p/ o grupo antes de qualquer consulta. v3.8: as
-  // ALTERNATIVAS (filterAlternatives) também contam.
+  // ALTERNATIVAS (filterAlternatives) também contam; v4.0: e as parcelas.
   const respCanon =
     filtersReferenceResponsible(input.filters) ||
-    (input.filterAlternatives ?? []).some((a) => filtersReferenceResponsible(a))
+    (input.filterAlternatives ?? []).some((a) => filtersReferenceResponsible(a)) ||
+    (input.extraLegs ?? []).some((l) => filtersReferenceResponsible(l.filters))
       ? await loadResponsibleCanon(supabase)
       : EMPTY_CANON;
 
@@ -337,8 +350,13 @@ export async function runCalculatedWidget(
   // Resolve a basis (principal + bases de comparação) sob UM conjunto de
   // filtros. v3.8: com filterAlternatives roda uma vez por alternativa e as
   // basis são DOBRADAS (foldAlternativeBases) — sem alternativas, uma rodada
-  // só com input.filters, exatamente como antes.
-  const resolveBasisFor = async (filterList: WidgetFilter[]) => {
+  // só com input.filters, exatamente como antes. v4.0: `leg` = parcela extra,
+  // que roda no período DELA e fica fora das bases de comparação.
+  const resolveBasisFor = async (
+    filterList: WidgetFilter[],
+    leg?: { period: DashboardPeriod | null }
+  ) => {
+    const mainPeriod = leg ? leg.period : input.period;
     // Filtro por NOME em relação (31/07/2026): resolve UMA vez, ANTES do canon
     // (nome → id principal → grupo); scopedAuxInputs é síncrona — o resolve
     // fica aqui fora e o resultado serve às pernas auxiliares também.
@@ -366,7 +384,7 @@ export async function runCalculatedWidget(
       if (p) f = applyPeriodToFilters(f, p, querySources, catalog);
       return [...sourceFilters(querySources, catalog), ...f];
     };
-    const filters = withPeriod(input.period);
+    const filters = withPeriod(mainPeriod);
 
     const basis: BasisValues = {};
     // Basis numérica CRUA (antes da substituição por MoneyBreakdown): contexto
@@ -541,8 +559,8 @@ export async function runCalculatedWidget(
     };
 
     const jobs: Promise<void>[] = [];
-    enqueueBasis(jobs, basis, rawBasis, filters, input.period, false);
-    for (const [b, cmpPeriod] of Object.entries(cmpPeriodByBase) as [
+    enqueueBasis(jobs, basis, rawBasis, filters, mainPeriod, false);
+    for (const [b, cmpPeriod] of Object.entries(leg ? {} : cmpPeriodByBase) as [
       ComparisonFuncBase,
       DashboardPeriod,
     ][]) {
@@ -560,9 +578,17 @@ export async function runCalculatedWidget(
     input.filterAlternatives && input.filterAlternatives.length > 0
       ? input.filterAlternatives.map((alt) => [...(input.filters ?? []), ...alt])
       : null;
-  const { basis, rawBasis, cmpBasis, cmpRawBasis } = alternatives
-    ? foldAlternativeBases(await Promise.all(alternatives.map(resolveBasisFor)))
-    : await resolveBasisFor(input.filters ?? []);
+  const [main, legs] = await Promise.all([
+    alternatives
+      ? Promise.all(alternatives.map((f) => resolveBasisFor(f))).then(
+          foldAlternativeBases
+        )
+      : resolveBasisFor(input.filters ?? []),
+    Promise.all((input.extraLegs ?? []).map((l) => resolveBasisFor(l.filters, l))),
+  ]);
+  // A principal vem PRIMEIRO: é dela que o fold tira as bases de comparação.
+  const { basis, rawBasis, cmpBasis, cmpRawBasis } =
+    legs.length > 0 ? foldAlternativeBases([main, ...legs]) : main;
 
   // BASE MANUAL (0142): sem dimensão, a janela é o período DA INVOCAÇÃO —
   // exatamente o que o KPI/card e a expressão de célula querem. O período de

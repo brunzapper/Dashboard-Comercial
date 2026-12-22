@@ -1,3 +1,7 @@
+// Versão: 1.2 | Data: 22/12/2026
+// v1.2 (22/12/2026): a lista abre também em plano DESLIGADO (a grade o mostra, e
+// cópia de plano nasce desligada para ser conferida) e erro de leitura vira
+// mensagem, em vez de derrubar a action com o painel aberto.
 // Versão: 1.1 | Data: 17/08/2026
 // v1.1: agrupamento do detalhamento no shape { into, folded } — quem RECEBE e
 // o que foi dobrado. Fator sem nada dobrado não vira entrada (era a lista
@@ -69,19 +73,28 @@ export async function loadCompFactorDetail(
     return { ok: false, message: "Fator inválido." };
 
   const supabase = await createClient();
-  const ctx = await loadCompDetailContext(supabase, {
-    orgId: await getActiveOrgId(),
-    year: input.year,
-    month: input.month,
-    memberIds: [input.memberId],
-    planIds: [input.planId],
-  });
-  return loadFactorDetail(supabase, ctx, {
-    planId: input.planId,
-    factorId: input.factorId,
-    memberId: input.memberId,
-    memberLabel: input.memberLabel,
-  });
+  try {
+    const ctx = await loadCompDetailContext(supabase, {
+      orgId: await getActiveOrgId(),
+      year: input.year,
+      month: input.month,
+      memberIds: [input.memberId],
+      planIds: [input.planId],
+      includeInactive: true,
+    });
+    return await loadFactorDetail(supabase, ctx, {
+      planId: input.planId,
+      factorId: input.factorId,
+      memberId: input.memberId,
+      memberLabel: input.memberLabel,
+    });
+  } catch (e) {
+    console.error("[remuneracao] falha ao listar registros:", e);
+    return {
+      ok: false,
+      message: "Não deu para carregar os registros. Tente abrir de novo.",
+    };
+  }
 }
 
 /** Um operando do plano, para a engrenagem de agrupamento escolher. */
