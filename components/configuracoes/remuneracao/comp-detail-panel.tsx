@@ -1,3 +1,12 @@
+// Versão: 2.1 | Data: 22/12/2026
+// v2.1 (22/12/2026): a escolha pode valer SÓ PARA A COMISSÃO. O rodapé trocou
+// "todos os indicadores × só este" por duas listas de marcar — comissões e
+// indicadores —, com o que os registros escolhidos afetam DE FATO (o servidor
+// manda de que cada um participa e onde conta hoje). O padrão marca as
+// comissões e deixa os indicadores de fora: mudar o pagamento sem mexer na meta
+// é o caso comum. Exceção: desfazer um ajuste marca tudo, porque "voltar ao
+// normal" é voltar em todo lugar. A linha diz quando a comissão conta diferente
+// do indicador, e o rodapé diz a consequência antes de aplicar.
 // Versão: 2.0 | Data: 22/12/2026
 // v2.0 (22/12/2026): vira a tela "REGISTROS QUE CONTAM" — além de conferir, é
 // aqui que se diz se um registro conta neste mês, não conta ou CONTA EM OUTRO
@@ -8,9 +17,7 @@
 //    (record-route-menu);
 //  - dá para trocar de indicador e de mês sem fechar, e "Trazer registro de
 //    outro mês" abre o mês anterior já oferecendo o mês em que se estava;
-//  - em plano com mais de um indicador, aplicar PERGUNTA se a escolha vale para
-//    todos ou só para este: as duas respostas existem na prática e mudam o que
-//    a pessoa recebe, então nenhuma é assumida;
+//  - aplicar PERGUNTA onde a escolha vale (ver v2.1);
 //  - depois de aplicar, diz mês a mês o que foi recalculado, o que falta
 //    recalcular e o que precisa ser publicado de novo.
 // A escolha segue sendo RASCUNHO até "Aplicar e recalcular", e viaja como delta
@@ -48,6 +55,7 @@ import { useEffect, useState } from "react";
 import { saveRecordRoutes } from "@/app/(app)/operacao/remuneracao/actions";
 import { loadCompFactorDetail } from "@/app/(app)/operacao/remuneracao/detail-actions";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import {
@@ -67,12 +75,20 @@ import {
 } from "@/components/ui/table";
 import {
   DETAIL_EMPTY_NOTE,
+  ROUTE_COMMISSIONS_HINT,
+  ROUTE_COMMISSIONS_TITLE,
+  ROUTE_FACTORS_HINT,
+  ROUTE_FACTORS_TITLE,
+  detailCommissionNote,
+  detailCommissionTags,
+  detailElsewhereNote,
   detailExcludedNote,
   detailManualNote,
   detailMonthText,
   detailMovedFromTag,
   detailMovedInNote,
   detailMovedOutNote,
+  detailOnlyCommissionTag,
   detailTierLabel,
   detailTierMark,
   detailTierValue,
@@ -81,20 +97,26 @@ import {
   detailRowPartsNote,
   detailSumPartsNote,
   detailTargetNote,
-  joinPt,
   routeDraftNote,
   routeIntroNote,
+  routeItemCount,
   routeSavedNotes,
+  routeScopeNotes,
 } from "@/lib/comp/commission-label";
 import type {
   CompDetailCommission,
   CompDetailFactor,
+  CompDetailImpact,
   CompDetailOperand,
   CompDetailRecordRow,
   FactorDetailResult,
 } from "@/lib/comp/detail";
 import { planCoversMonth, vigenciaLabel, ymKey } from "@/lib/comp/model";
-import { rowCounts, type RouteTarget } from "@/lib/comp/record-routing";
+import {
+  rowCounts,
+  type RouteChange,
+  type RouteTarget,
+} from "@/lib/comp/record-routing";
 import { addMonths, monthKeyLabel } from "@/lib/date/month-labels";
 import { notifyActionError } from "@/lib/feedback/notify";
 import { cn } from "@/lib/utils";
@@ -124,6 +146,68 @@ type LoadedDetail = Extract<FactorDetailResult, { ok: true }>;
 /** Escolhas ainda não aplicadas: registro → onde passa a contar. */
 type RouteDraft = ReadonlyMap<string, RouteTarget>;
 const NO_DRAFT: RouteDraft = new Map();
+
+/** Um item da pergunta "onde isso vale": uma comissão ou um indicador. */
+interface ScopeItem {
+  kind: "commission" | "factor";
+  id: string;
+  label: string;
+  /** Registros do rascunho que mudam neste item. */
+  recordIds: string[];
+  /** Comissões cuja faixa sai do atingimento deste indicador. */
+  tierOf: string[];
+  /** O que vem marcado quando a pessoa ainda não mexeu. */
+  suggested: boolean;
+}
+
+const itemKey = (i: Pick<ScopeItem, "kind" | "id">) => `${i.kind}:${i.id}`;
+
+/** Marcações que a pessoa mudou à mão; o resto segue a sugestão. */
+type ScopeTicks = Readonly<Record<string, boolean>>;
+const NO_TICKS: ScopeTicks = {};
+const isTicked = (item: ScopeItem, ticks: ScopeTicks) =>
+  ticks[itemKey(item)] ?? item.suggested;
+
+/**
+ * Comissões e indicadores que as escolhas do rascunho mudam de fato: o registro
+ * participa dele E hoje conta em outro lugar.
+ */
+function scopeItems(
+  draft: RouteDraft,
+  meta: LoadedDetail,
+  origins: ReadonlyMap<string, string>,
+): ScopeItem[] {
+  const build = (
+    kind: ScopeItem["kind"],
+    options: { id: string; label: string; tierOf?: string[] }[],
+  ): ScopeItem[] =>
+    options.flatMap(({ id, label, tierOf = [] }) => {
+      const recordIds = [...draft].flatMap(([recordId, to]) => {
+        const impact = meta.impact[recordId];
+        const now = (kind === "factor" ? impact?.factors : impact?.commissions)?.[id];
+        return now != null && now !== to ? [recordId] : [];
+      });
+      if (recordIds.length === 0) return [];
+      return [{ kind, id, label, recordIds, tierOf, suggested: false }];
+    });
+  const commissions = build("commission", meta.commissions);
+  const factors = build("factor", meta.factors);
+  // Sem comissão nenhuma em jogo e com um indicador só, não há o que perguntar.
+  const noChoice =
+    factors.length === 1 &&
+    [...draft.keys()].every(
+      (id) => Object.keys(meta.impact[id]?.commissions ?? {}).length === 0,
+    );
+  // "Contar no mês dele" é desfazer: o normal é voltar em todo lugar.
+  const undoes = (id: string) => draft.get(id) === (origins.get(id) ?? "here");
+  return [
+    ...commissions.map((i) => ({ ...i, suggested: true })),
+    ...factors.map((i) => ({
+      ...i,
+      suggested: noChoice || i.recordIds.every(undoes),
+    })),
+  ];
+}
 
 /** O que está em tela: um indicador num mês. */
 interface PanelView {
@@ -322,10 +406,11 @@ function OperandBlock(props: {
   query: string;
   draft: RouteDraft;
   menu: RouteMenuContext;
+  impact: Record<string, CompDetailImpact>;
   /** Escolhe (no rascunho) onde estes registros contam. */
   onRoute: (rows: CompDetailRecordRow[], to: RouteTarget) => void;
 }) {
-  const { operand, money, draft, menu, onRoute } = props;
+  const { operand, money, draft, menu, impact, onRoute } = props;
   const rows = props.query
     ? operand.rows.filter((r) => fold(r.title).includes(props.query))
     : operand.rows;
@@ -390,7 +475,18 @@ function OperandBlock(props: {
               <TableBody>
                 {slice.map((r) => {
                   const to = draft.get(r.id) ?? savedTarget(r);
-                  const counts = to === "here";
+                  // Conta aqui para o indicador ou para alguma comissão: nos
+                  // dois casos ele entra na remuneração deste mês.
+                  const counts =
+                    to === "here" ||
+                    (!draft.has(r.id) &&
+                      r.commissions.some((c) => c.to === "here"));
+                  const tags = draft.has(r.id)
+                    ? []
+                    : detailCommissionTags(
+                        r.commissions,
+                        Object.keys(impact[r.id]?.commissions ?? {}).length > 1,
+                      );
                   return (
                     <TableRow
                       key={r.id}
@@ -401,10 +497,18 @@ function OperandBlock(props: {
                           ariaLabel={`Onde ${r.title} conta`}
                           value={to}
                           changed={draft.has(r.id)}
-                          returnTo={r.movedFrom}
+                          returnTo={r.movedFrom ?? r.origin}
                           {...menu}
                           onChange={(next) => onRoute([r], next)}
                         />
+                        {tags.map((t) => (
+                          <span
+                            key={t}
+                            className="mt-1 block max-w-48 text-xs font-medium text-amber-700 dark:text-amber-400"
+                          >
+                            {t}
+                          </span>
+                        ))}
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
                         {r.date}
@@ -414,6 +518,10 @@ function OperandBlock(props: {
                         {r.movedFrom ? (
                           <span className="block text-xs font-medium text-amber-700 dark:text-amber-400">
                             {detailMovedFromTag(r.movedFrom)}
+                          </span>
+                        ) : r.origin ? (
+                          <span className="block text-xs font-medium text-amber-700 dark:text-amber-400">
+                            {detailOnlyCommissionTag(r.origin)}
                           </span>
                         ) : null}
                       </TableCell>
@@ -490,16 +598,23 @@ function AdjustmentNotes(props: { detail: CompDetailFactor }) {
   const byId = new Map(
     props.detail.operands.flatMap((o) => o.rows).map((r) => [r.id, r]),
   );
-  const rows = [...byId.values()];
+  const all = [...byId.values()];
+  // Quem está aqui só por causa de uma comissão não saiu do indicador: nunca
+  // foi deste mês para ele.
+  const rows = all.filter((r) => r.movedFrom != null || r.origin == null);
   const excluded = rows.filter((r) => r.excluded).length;
   const out = rows.flatMap((r) => (r.movedTo && !r.excluded ? [r.movedTo] : []));
   const brought = rows.flatMap((r) =>
     r.movedFrom && rowCounts(r) ? [r.movedFrom] : [],
   );
+  const byCommission = new Map<string, RouteTarget[]>();
+  for (const c of all.flatMap((r) => r.commissions))
+    byCommission.set(c.label, [...(byCommission.get(c.label) ?? []), c.to]);
   const notes = [
     ...(excluded > 0 ? [detailExcludedNote(excluded)] : []),
     ...(out.length > 0 ? [detailMovedOutNote(out)] : []),
     ...(brought.length > 0 ? [detailMovedInNote(brought)] : []),
+    ...[...byCommission].map(([label, to]) => detailCommissionNote(label, to)),
   ];
   return notes.map((n) => (
     <p key={n} className="text-muted-foreground text-xs">
@@ -508,59 +623,125 @@ function AdjustmentNotes(props: { detail: CompDetailFactor }) {
   ));
 }
 
+/** Uma das duas listas do rodapé, com "Marcar todos" quando há mais de um item. */
+function ScopeGroup(props: {
+  title: string;
+  hint: string;
+  items: ScopeItem[];
+  chosen: number;
+  ticks: ScopeTicks;
+  disabled: boolean;
+  onTick: (items: ScopeItem[], on: boolean) => void;
+}) {
+  const { items, ticks } = props;
+  if (items.length === 0) return null;
+  const all = items.every((i) => isTicked(i, ticks));
+  return (
+    <fieldset className="flex min-w-64 flex-1 flex-col gap-2 rounded-md border p-3">
+      <legend className="px-1 font-medium">{props.title}</legend>
+      <div className="flex items-start justify-between gap-2">
+        <span className="text-muted-foreground text-xs">{props.hint}</span>
+        {items.length > 1 ? (
+          <button
+            type="button"
+            className="text-primary text-xs whitespace-nowrap hover:underline disabled:opacity-60"
+            disabled={props.disabled}
+            onClick={() => props.onTick(items, !all)}
+          >
+            {all ? "Desmarcar todos" : "Marcar todos"}
+          </button>
+        ) : null}
+      </div>
+      {items.map((item) => {
+        const count = routeItemCount(item.recordIds.length, props.chosen);
+        return (
+          <label
+            key={itemKey(item)}
+            className="flex cursor-pointer items-start gap-2"
+          >
+            <Checkbox
+              className="mt-0.5"
+              checked={isTicked(item, ticks)}
+              disabled={props.disabled}
+              onCheckedChange={(v) => props.onTick([item], v === true)}
+            />
+            <span>
+              {item.label}{" "}
+              {count ? (
+                <span className="text-muted-foreground">({count})</span>
+              ) : null}
+            </span>
+          </label>
+        );
+      })}
+    </fieldset>
+  );
+}
+
 /** Rodapé fixo: o que mudou, onde vale e o botão que faz valer. */
 function ApplyBar(props: {
   draft: RouteDraft;
   ym: string;
-  factorLabel: string;
-  /** Todos os indicadores do plano (a pergunta só existe com mais de um). */
-  factorLabels: string[];
-  scope: "all" | "one" | null;
-  onScope: (scope: "all" | "one") => void;
+  items: ScopeItem[];
+  ticks: ScopeTicks;
+  onTick: (items: ScopeItem[], on: boolean) => void;
   applying: boolean;
   onDiscard: () => void;
   onApply: () => void;
 }) {
-  const { scope, applying } = props;
-  const asks = props.factorLabels.length > 1;
-  const missing = asks && scope == null;
-  const option = (key: "all" | "one", label: React.ReactNode) => (
-    <label className="flex cursor-pointer items-start gap-2">
-      <input
-        type="radio"
-        name="comp-route-scope"
-        className="accent-primary mt-1"
-        checked={scope === key}
-        disabled={applying}
-        onChange={() => props.onScope(key)}
-      />
-      <span>{label}</span>
-    </label>
-  );
+  const { items, ticks, applying } = props;
+  const of = (kind: ScopeItem["kind"]) => items.filter((i) => i.kind === kind);
+  const ticked = items.filter((i) => isTicked(i, ticks));
+  const missing = ticked.length === 0;
+  const targets = [...props.draft.values()];
+  const notes = routeScopeNotes({
+    commissions: ticked.filter((i) => i.kind === "commission").map((i) => i.label),
+    factors: ticked.filter((i) => i.kind === "factor"),
+    keptCommissions: of("commission")
+      .filter((i) => !isTicked(i, ticks))
+      .map((i) => i.label),
+    otherMonth: targets.some((t) => t !== "here" && t !== "none"),
+  });
+  const group = {
+    chosen: props.draft.size,
+    ticks,
+    disabled: applying,
+    onTick: props.onTick,
+  };
   return (
-    <div className="bg-background sticky bottom-0 flex flex-col gap-3 border-t py-3 text-sm">
-      <p className="font-medium">
-        {routeDraftNote([...props.draft.values()], props.ym)}
-      </p>
-      {asks ? (
-        <fieldset className="flex flex-col gap-1">
-          <legend className="mb-1 font-medium">Isso vale para:</legend>
-          {option(
-            "all",
-            <>
-              Todos os indicadores{" "}
-              <span className="text-muted-foreground">
-                ({joinPt(props.factorLabels)})
-              </span>
-            </>,
-          )}
-          {option("one", `Só ${props.factorLabel}`)}
-        </fieldset>
+    <div className="bg-background sticky bottom-0 flex max-h-[60dvh] flex-col gap-3 overflow-y-auto border-t py-3 text-sm">
+      <p className="font-medium">{routeDraftNote(targets, props.ym)}</p>
+      {/* Um item só, já marcado, não é pergunta: não há o que escolher. */}
+      {items.length > 1 || items.some((i) => !i.suggested) ? (
+        <div role="group" aria-label="Onde isso vale" className="flex flex-col gap-1">
+          <p>Marque onde isso vale:</p>
+          <div className="flex flex-wrap gap-3">
+            <ScopeGroup
+              title={ROUTE_COMMISSIONS_TITLE}
+              hint={ROUTE_COMMISSIONS_HINT}
+              items={of("commission")}
+              {...group}
+            />
+            <ScopeGroup
+              title={ROUTE_FACTORS_TITLE}
+              hint={ROUTE_FACTORS_HINT}
+              items={of("factor")}
+              {...group}
+            />
+          </div>
+        </div>
+      ) : null}
+      {notes.length > 0 ? (
+        <div aria-live="polite" className="flex flex-col gap-0.5 text-xs">
+          {notes.map((n) => (
+            <p key={n}>{n}</p>
+          ))}
+        </div>
       ) : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-muted-foreground text-xs">
           {missing
-            ? "Escolha para quais indicadores vale e aplique."
+            ? "Marque pelo menos uma comissão ou um indicador para aplicar."
             : "O cálculo só muda quando você aplicar. Para trocar de indicador ou de mês, aplique ou descarte antes."}
         </span>
         <span className="flex gap-2">
@@ -628,7 +809,7 @@ function PanelBody(props: {
   });
   const [loaded, setLoaded] = useState<PanelData | null>(null);
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<"all" | "one" | null>(null);
+  const [ticks, setTicks] = useState<ScopeTicks>(NO_TICKS);
   const [applying, setApplying] = useState(false);
   const [saved, setSaved] = useState<string[]>([]);
 
@@ -685,13 +866,32 @@ function PanelBody(props: {
   // resposta da anterior marcada e valeria para o que ninguém escolheu.
   const clearDraft = () => {
     setDraft(NO_DRAFT);
-    setScope(null);
+    setTicks(NO_TICKS);
   };
+
+  const impact = current?.ok ? current.impact : {};
+  const origins = new Map(
+    (detail?.operands ?? [])
+      .flatMap((o) => o.rows)
+      .flatMap((r) => {
+        const from = r.movedFrom ?? r.origin;
+        return from ? [[r.id, from] as const] : [];
+      }),
+  );
+  const items = current?.ok ? scopeItems(draft, current, origins) : [];
 
   const route = (rows: CompDetailRecordRow[], to: RouteTarget) => {
     const next = new Map(draft);
     for (const r of rows) {
-      if (savedTarget(r) === to) next.delete(r.id);
+      // É mudança se ALGUM indicador ou comissão dele conta hoje em outro lugar:
+      // só o indicador da tela estar igual não basta para desfazer a comissão.
+      const now = impact[r.id];
+      const same = now
+        ? [...Object.values(now.factors), ...Object.values(now.commissions)].every(
+            (t) => t === to,
+          )
+        : savedTarget(r) === to;
+      if (same) next.delete(r.id);
       else next.set(r.id, to);
     }
     setSaved([]);
@@ -700,6 +900,19 @@ function PanelBody(props: {
   };
 
   const apply = async () => {
+    // Cada registro leva só o que ele mesmo muda: marcar "Vendas Outbound" para
+    // dois não põe na conta de Outbound o que não é Outbound.
+    const ticked = items.filter((i) => isTicked(i, ticks));
+    const idsOf = (kind: ScopeItem["kind"], recordId: string) =>
+      ticked
+        .filter((i) => i.kind === kind && i.recordIds.includes(recordId))
+        .map((i) => i.id);
+    const changes: RouteChange[] = [...draft].map(([recordId, to]) => ({
+      recordId,
+      to,
+      factorIds: idsOf("factor", recordId),
+      commissionIds: idsOf("commission", recordId),
+    }));
     setApplying(true);
     try {
       const res = await saveRecordRoutes({
@@ -707,9 +920,7 @@ function PanelBody(props: {
         responsibleId: target.memberId,
         year: view.year,
         month: view.month,
-        factorId: view.factorId,
-        allFactors: scope === "all",
-        changes: [...draft].map(([recordId, to]) => ({ recordId, to })),
+        changes,
       });
       if (!res.ok) notifyActionError("Aplicar registros", res.message);
       if (!res.ok && !res.saved) return;
@@ -726,6 +937,16 @@ function PanelBody(props: {
   };
 
   const factors = meta?.factors ?? [];
+  // Só quando ESTA lista não mostra ajuste nenhum: senão a frase mandaria
+  // procurar em outro lugar o que já está à vista aqui.
+  const adjustedHere = (detail?.operands ?? [])
+    .flatMap((o) => o.rows)
+    .some((r) => !rowCounts(r) || r.movedFrom != null || r.commissions.length > 0);
+  const adjustedElsewhere = adjustedHere
+    ? []
+    : factors
+        .filter((f) => f.id !== view.factorId && f.adjusted > 0)
+        .map((f) => f.label);
   const totalRows = (detail?.operands ?? []).reduce(
     (a, o) => a + o.rows.length,
     0,
@@ -841,7 +1062,9 @@ function PanelBody(props: {
 
         {detail && meta ? (
           <>
-            <p className="text-sm">{routeIntroNote(ym, meta.apurado)}</p>
+            <p className="text-sm">
+              {routeIntroNote(ym, meta.apurado, meta.commissions.length > 0)}
+            </p>
             <Summary detail={detail} />
             {detail.manual.length > 0 ? (
               <p className="flex items-start gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
@@ -850,6 +1073,11 @@ function PanelBody(props: {
               </p>
             ) : null}
             <AdjustmentNotes detail={detail} />
+            {adjustedElsewhere.length > 0 ? (
+              <p className="text-muted-foreground text-xs">
+                {detailElsewhereNote(adjustedElsewhere)}
+              </p>
+            ) : null}
             {detail.warnings.map((w, i) => (
               <Note key={`${i}-${w}`}>{w}</Note>
             ))}
@@ -876,6 +1104,7 @@ function PanelBody(props: {
                   showLabel={detail.operands.length > 1}
                   query={totalRows > SEARCH_FROM ? fold(query.trim()) : ""}
                   draft={draft}
+                  impact={impact}
                   menu={menu}
                   onRoute={route}
                 />
@@ -885,10 +1114,14 @@ function PanelBody(props: {
               <ApplyBar
                 draft={draft}
                 ym={ym}
-                factorLabel={detail.label}
-                factorLabels={factors.map((f) => f.label)}
-                scope={scope}
-                onScope={setScope}
+                items={items}
+                ticks={ticks}
+                onTick={(list, on) =>
+                  setTicks({
+                    ...ticks,
+                    ...Object.fromEntries(list.map((i) => [itemKey(i), on])),
+                  })
+                }
                 applying={applying}
                 onDiscard={clearDraft}
                 onApply={() => void apply()}

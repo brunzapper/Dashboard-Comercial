@@ -1,3 +1,13 @@
+// Versão: 2.6 | Data: 22/12/2026
+// v2.6 (22/12/2026): a COMISSÃO tem escolha própria de registros
+// (`inputs.commissionRoutes` — bloco → registro → "none" | "AAAA-MM"). Mudar o
+// mês de uma venda no indicador mexia também na meta e no atingimento; o pedido
+// era mudar só o que se PAGA. Sem escolha, a comissão conta os mesmos registros
+// do indicador, como sempre. Com escolha, o engine consulta o realizado de novo
+// com a rota DELA (`commissionOriginKey`) e `computeEntry` o usa no que é
+// quantidade da comissão (`commissionFactorIds`): a base e, quando a faixa sai
+// do realizado, a faixa. Faixa por ATINGIMENTO segue sempre o indicador — é
+// meta, não comissão.
 // Versão: 2.5 | Data: 22/12/2026
 // v2.5 (22/12/2026): CONTAR EM OUTRO MÊS (`inputs.moved` — indicador → registro
 // → "AAAA-MM" do lançamento em que ele conta). Mora no lançamento onde a escolha
@@ -416,7 +426,17 @@ export interface CompEntryInputs {
    * (lib/comp/record-routing.ts). Ausente = todos contam no próprio mês.
    */
   moved?: Record<string, Record<string, string>>;
+  /**
+   * Escolha PRÓPRIA de uma comissão (blockId → id do registro → "none" ou o
+   * "AAAA-MM" em que ele é pago). Mora no lançamento de origem, como `moved`; o
+   * próprio mês da origem quer dizer "conta aqui, mesmo que o indicador diga
+   * outra coisa". Registro ausente = a comissão acompanha o indicador.
+   */
+  commissionRoutes?: Record<string, Record<string, string>>;
 }
+
+/** Valor de `commissionRoutes` para "não é pago em mês nenhum". */
+export const COMMISSION_NONE = "none";
 
 /** Teto de registros desmarcados num lançamento. */
 export const MAX_EXCLUDED_PER_FACTOR = 500;
@@ -443,6 +463,25 @@ export function excludedRecordIds(
  */
 export function derivedOriginKey(derivedId: string, originId: string): string {
   return `${derivedId}@${originId}`;
+}
+
+/**
+ * Chave, em computed.realized, do realizado de um indicador como a COMISSÃO o
+ * vê (com a escolha própria dela). `originId` é o próprio indicador ou, no
+ * derivado, cada origem da conta. Só existe quando a comissão tem escolha que
+ * a separa do indicador; ausente = vale o realizado dele.
+ */
+export function commissionOriginKey(
+  blockId: string,
+  factorId: string,
+  originId: string
+): string {
+  return `com:${blockId}:${factorId}@${originId}`;
+}
+
+/** Chave, em computed.errors, da falha ao ler os registros de uma comissão. */
+export function commissionErrorKey(blockId: string): string {
+  return `com:${blockId}`;
 }
 
 /** comp_entries.computed — snapshot CRU do recompute (nunca derivados). */
@@ -491,6 +530,10 @@ export interface CompCommissionBlockBreakdown {
   triggerLabel: string; // label do fator gatilho (fallback: id)
   triggerMoney: boolean; // tierBy "realized" com fator gatilho money ⇒ limiar/gatilho em R$
   memberTiersApplied: boolean; // a tabela de faixas do MEMBRO venceu a do plano
+  // A comissão contou registros diferentes dos do indicador (escolha própria em
+  // inputs.commissionRoutes), e por isso a quantidade não bate com o realizado
+  // dele. Só presente quando true: quem lê o demonstrativo precisa saber.
+  ownRecords?: true;
 }
 
 /**
@@ -986,6 +1029,21 @@ export function parseCompEntryInputs(raw: unknown): CompEntryInputs {
     }
     if (Object.keys(moved).length > 0) out.moved = moved;
   }
+  // Escolha própria da comissão: idem, aceitando também "não conta".
+  if (isRecord(raw.commissionRoutes)) {
+    const routes: Record<string, Record<string, string>> = {};
+    for (const [blockId, byRecord] of Object.entries(raw.commissionRoutes)) {
+      if (blockId === "" || !isRecord(byRecord)) continue;
+      const clean = Object.entries(byRecord)
+        .filter(
+          (e): e is [string, string] =>
+            UUID_RE.test(e[0]) && (e[1] === COMMISSION_NONE || isYearMonth(e[1]))
+        )
+        .slice(0, MAX_MOVED_PER_FACTOR);
+      if (clean.length > 0) routes[blockId] = Object.fromEntries(clean);
+    }
+    if (Object.keys(routes).length > 0) out.commissionRoutes = routes;
+  }
   return out;
 }
 
@@ -1091,6 +1149,27 @@ export function selectCommissionTier(
   return best;
 }
 
+/**
+ * Indicadores cujo REALIZADO entra direto na conta de um bloco: a base que ele
+ * multiplica e, quando a faixa sai do realizado, o que define a faixa. É sobre
+ * estes que a escolha própria da comissão atua. Vazio = o bloco só depende do
+ * indicador pelo ATINGIMENTO (valor fixo por faixa, % da base variável): aí não
+ * há registro a escolher separado, ele segue a meta. O primeiro é o principal.
+ */
+export function commissionFactorIds(b: CompCommissionBlock): string[] {
+  const out: string[] = [];
+  if (b.kind !== "flat" && b.basisKind === "factor" && b.basisFactorId)
+    out.push(b.basisFactorId);
+  if (b.tierBy === "realized" && !out.includes(b.triggerFactorId))
+    out.push(b.triggerFactorId);
+  return out;
+}
+
+/** Nome do bloco para quem lê (o mesmo do demonstrativo). */
+export function commissionLabel(b: CompCommissionBlock, index: number): string {
+  return b.label ?? `Comissão ${index + 1}`;
+}
+
 /** Moedas de alvo usadas pelo config (dedup) — insumo do resolveTargetRates dos callers. */
 export function factorTargetCurrencies(config: CompPlanConfig): string[] {
   const out: string[] = [];
@@ -1185,17 +1264,48 @@ export function resolveDerivedRealized(
   const out = { ...realized };
   for (const f of config.factors) {
     if (!isDerivedFactor(f)) continue;
-    const ctx: Record<string, number | null> = {};
-    for (const o of config.factors) {
-      if (isDerivedFactor(o) || o.id === f.id) continue;
-      const seen = realized[derivedOriginKey(f.id, o.id)];
-      ctx[compFactorRef(o.id, "realizado")] =
-        seen !== undefined ? seen : (realized[o.id] ?? null);
-    }
-    const r = evaluateFormula(f.formula, ctx);
-    out[f.id] = typeof r === "number" && Number.isFinite(r) ? r : null;
+    out[f.id] = evaluateDerived(config, f, (originId) => {
+      const seen = realized[derivedOriginKey(f.id, originId)];
+      return seen !== undefined ? seen : (realized[originId] ?? null);
+    });
   }
   return out;
+}
+
+/** A conta de um derivado sobre o realizado que `seen` diz para cada origem. */
+function evaluateDerived(
+  config: Pick<CompPlanConfig, "factors">,
+  f: CompFactor,
+  seen: (originId: string) => number | null
+): number | null {
+  const ctx: Record<string, number | null> = {};
+  for (const o of config.factors) {
+    if (isDerivedFactor(o) || o.id === f.id) continue;
+    ctx[compFactorRef(o.id, "realizado")] = seen(o.id);
+  }
+  const r = evaluateFormula(f.formula, ctx);
+  return typeof r === "number" && Number.isFinite(r) ? r : null;
+}
+
+/**
+ * Realizado de um indicador contado só com os registros da COMISSÃO; undefined
+ * quando ela não tem conta própria ali (sem escolha separada, ou lançamento
+ * calculado antes dela) — vale o do indicador. null = a consulta falhou.
+ */
+function commissionRealized(
+  config: Pick<CompPlanConfig, "factors">,
+  block: CompCommissionBlock,
+  factorId: string,
+  realized: Record<string, number | null>
+): number | null | undefined {
+  const factor = config.factors.find((f) => f.id === factorId);
+  if (!factor) return undefined;
+  const at = (originId: string) =>
+    realized[commissionOriginKey(block.id, factorId, originId)];
+  if (!isDerivedFactor(factor)) return at(factorId);
+  if (derivedSourceFactorIds(factor).some((id) => at(id) === undefined))
+    return undefined;
+  return evaluateDerived(config, factor, (id) => at(id) ?? null);
 }
 
 /**
@@ -1336,16 +1446,30 @@ export function computeEntry(
     const kind = b.kind ?? "pct";
     const tierBy = b.tierBy ?? "attainment";
     const trigger = byFactor[b.triggerFactorId];
+    // Quantidade da comissão: a contada com a escolha DELA, quando há; senão a
+    // do indicador. Realizado digitado à mão vence as duas (manual é manual).
+    let ownRecords = false;
+    const quantity = (factorId: string): number | null => {
+      const shown = byFactor[factorId];
+      if (!shown || shown.overridden.realized) return shown?.realized ?? null;
+      const own = commissionRealized(config, b, factorId, realized);
+      if (own === undefined) return shown.realized;
+      if (own !== shown.realized) ownRecords = true;
+      return own;
+    };
+    // O atingimento é da META: segue sempre o indicador.
     const triggerValue =
       tierBy === "realized"
-        ? (trigger?.realized ?? null)
+        ? quantity(b.triggerFactorId)
         : (trigger?.attainmentPct ?? null);
     const tiers = resolveCommissionTiers(b, memberId);
     const tier = selectCommissionTier(tiers, triggerValue);
     const basis =
       b.basisKind === "base"
         ? base
-        : (byFactor[b.basisFactorId ?? ""]?.realized ?? null);
+        : kind === "flat"
+          ? null
+          : quantity(b.basisFactorId ?? "");
     let value = 0;
     if (tier != null) {
       if (kind === "flat") {
@@ -1361,7 +1485,7 @@ export function computeEntry(
     const triggerFactor = factorById.get(b.triggerFactorId);
     commissionBlocks.push({
       blockId: b.id,
-      label: b.label ?? `Comissão ${i + 1}`,
+      label: commissionLabel(b, i),
       value,
       tier,
       triggerValue,
@@ -1380,6 +1504,7 @@ export function computeEntry(
       triggerLabel: triggerFactor?.label ?? b.triggerFactorId,
       triggerMoney: tierBy === "realized" && (triggerFactor?.money ?? false),
       memberTiersApplied: Boolean(memberId && b.memberTiers?.[memberId]),
+      ...(ownRecords ? { ownRecords: true as const } : {}),
     });
   });
   let commission: CompCommissionBreakdown | null = null;

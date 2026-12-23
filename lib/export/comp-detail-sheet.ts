@@ -1,3 +1,8 @@
+// Versão: 1.10 | Data: 22/12/2026
+// v1.10 (22/12/2026): COMISSÃO com escolha própria — a linha que só a comissão
+// conta neste mês entra marcada ("só na comissão, fora do subtotal"), a que ela
+// conta em outro lugar leva a etiqueta, e uma linha `info` diz o que mudou por
+// comissão. O subtotal segue sendo o do indicador.
 // Versão: 1.9 | Data: 22/12/2026
 // v1.9 (22/12/2026): CONTAR EM OUTRO MÊS — o registro levado sai da aba (não
 // foi pago neste mês) e uma linha `info` diz para qual foi; o trazido entra com
@@ -56,6 +61,9 @@ import {
   DETAIL_BACK_NOTE,
   DETAIL_DIVERGE_MARK,
   DETAIL_EMPTY_NOTE,
+  SHEET_ONLY_COMMISSION_TAG,
+  detailCommissionNote,
+  detailCommissionTags,
   detailExcludedNote,
   detailMovedFromTag,
   detailMovedInNote,
@@ -73,7 +81,7 @@ import type {
   CompDetailMember,
   CompDetailOperand,
 } from "@/lib/comp/detail";
-import { rowCounts } from "@/lib/comp/record-routing";
+import { rowCounts, type RouteTarget } from "@/lib/comp/record-routing";
 import type {
   CompSheetPayloadSheet,
   CompSheetRowKind,
@@ -165,9 +173,14 @@ function pushOperand(
   // Quem não conta neste mês (desmarcado ou levado para outro) fica fora da aba
   // — quem lê a planilha confere o que foi pago; a linha de aviso diz quantos
   // saíram e para onde. Os trazidos entram, com o mês de origem ao lado do nome.
-  if (operand.excludedCount > 0)
-    push("info", [detailExcludedNote(operand.excludedCount)]);
-  const levados = operand.rows.flatMap((r) =>
+  // Quem veio só por uma comissão nunca foi deste mês para o indicador: quem
+  // fala dele é a frase da comissão.
+  const doIndicador = operand.rows.filter(
+    (r) => r.movedFrom != null || r.origin == null
+  );
+  const desmarcados = doIndicador.filter((r) => r.excluded).length;
+  if (desmarcados > 0) push("info", [detailExcludedNote(desmarcados)]);
+  const levados = doIndicador.flatMap((r) =>
     r.movedTo && !r.excluded ? [r.movedTo] : []
   );
   if (levados.length > 0) push("info", [detailMovedOutNote(levados)]);
@@ -175,14 +188,28 @@ function pushOperand(
     r.movedFrom && rowCounts(r) ? [r.movedFrom] : []
   );
   if (trazidos.length > 0) push("info", [detailMovedInNote(trazidos)]);
+  const porComissao = new Map<string, RouteTarget[]>();
+  for (const c of operand.rows.flatMap((r) => r.commissions))
+    porComissao.set(c.label, [...(porComissao.get(c.label) ?? []), c.to]);
+  for (const [label, to] of porComissao)
+    push("info", [detailCommissionNote(label, to)]);
   push("detailHeader", detailHeaderCells(operand.valueLabel, merged));
   for (const r of operand.rows) {
-    if (!rowCounts(r)) continue;
+    const conta = rowCounts(r);
+    // Fora do indicador, mas pago por uma comissão neste mês: aparece, dizendo
+    // que não entra no subtotal — senão a comissão não teria como ser conferida.
+    if (!conta && !r.commissions.some((c) => c.to === "here")) continue;
+    const marcas = [
+      ...(r.movedFrom ? [detailMovedFromTag(r.movedFrom).toLowerCase()] : []),
+      ...(conta
+        ? detailCommissionTags(r.commissions, r.commissions.length > 1).map((t) =>
+            t.charAt(0).toLowerCase() + t.slice(1)
+          )
+        : [SHEET_ONLY_COMMISSION_TAG]),
+    ];
     push(money ? "detailRowMoney" : "detailRow", [
       r.date,
-      r.movedFrom
-        ? `${r.title} (${detailMovedFromTag(r.movedFrom).toLowerCase()})`
-        : r.title,
+      marcas.length > 0 ? `${r.title} (${marcas.join("; ")})` : r.title,
       r.sourceLabel,
       merged && r.parts.length > 0
         ? detailRowPartsNote(r.parts, money)

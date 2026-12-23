@@ -86,6 +86,8 @@ const operando = (
       excluded: false,
       movedTo: null,
       movedFrom: null,
+      origin: null,
+      commissions: [],
     },
     {
       id: "r2",
@@ -101,6 +103,8 @@ const operando = (
       excluded: false,
       movedTo: null,
       movedFrom: null,
+      origin: null,
+      commissions: [],
     },
   ],
   ...over,
@@ -656,6 +660,45 @@ describe("registros que contam em outro mês", () => {
     const avisos = kindsDe(sheet, "info").map((r) => r[0]);
     expect(avisos).toContain("1 registro conta em setembro/2026, não neste mês.");
     expect(avisos).toContain("1 registro veio de julho/2026 para contar neste mês.");
+  });
+
+  it("comissão com escolha própria: a linha diz, e a que só ela conta não soma no subtotal", () => {
+    const [a, b] = operando().rows;
+    const com = (to: string) => [{ id: "c", label: "Outbound", to }];
+    const [sheet] = compDetailSheets(
+      [
+        membro({
+          plans: [
+            planoCom(
+              fatorCom([
+                operando({
+                  rows: [
+                    // Veio de julho só para a comissão.
+                    { ...a, id: "r0", title: "De julho", origin: "2026-07", movedTo: "2026-07", commissions: com("here") },
+                    { ...a, commissions: com("2026-09") },
+                    { ...b, commissions: com("none"), contribution: null },
+                    // Fora dos dois: não aparece.
+                    { ...b, id: "r4", title: "Fora", movedTo: "2026-09", commissions: [] },
+                  ],
+                }),
+              ])
+            ),
+          ],
+        }),
+      ],
+      OPTS
+    );
+    expect(kindsDe(sheet, "detailRowMoney").map((r) => r[1])).toEqual([
+      "De julho (só na comissão, fora do subtotal)",
+      "Negócio 1 (comissão: setembro/2026)",
+      "Negócio 2 (comissão: não conta)",
+    ]);
+    const avisos = kindsDe(sheet, "info").map((r) => r[0]);
+    expect(avisos).toEqual([
+      // Só a que saiu do INDICADOR; a de julho nunca foi deste mês para ele.
+      "1 registro conta em setembro/2026, não neste mês.",
+      'A comissão "Outbound" conta diferente deste indicador: 1 registro conta neste mês, 1 registro não conta e 1 registro conta em setembro/2026.',
+    ]);
   });
 
   it("sem ninguém levado ou trazido, a aba não ganha linha nenhuma", () => {

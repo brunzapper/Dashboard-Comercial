@@ -1,3 +1,15 @@
+// Versão: 1.1 | Data: 22/12/2026
+// v1.1 (22/12/2026): a COMISSÃO escolhe os próprios registros
+// (`inputs.commissionRoutes`). Dá para pagar uma venda em outro mês sem mexer na
+// meta nem no atingimento, que são do indicador. As regras:
+//  - sem escolha própria, a comissão ACOMPANHA o indicador (o de sempre);
+//  - a escolha própria é uma só por registro × comissão — "none", outro mês, ou
+//    o próprio mês da origem, que quer dizer "conta aqui, mesmo que o indicador
+//    diga outra coisa" (commissionRoute);
+//  - cada escolha da tela diz ONDE vale (RouteChange.factorIds/commissionIds), e
+//    quem não foi marcado continua contando como contava: mudar só o indicador
+//    FIXA a comissão que o acompanhava, senão o pagamento mudaria junto sem
+//    ninguém ter pedido (applyRouteChanges).
 // Versão: 1.0 | Data: 22/12/2026
 // v1.0 (22/12/2026): EM QUE MÊS cada registro conta na Remuneração — dono
 // ÚNICO da regra (engine, detalhamento, gravação e tela derivam daqui).
@@ -24,26 +36,43 @@ import type { DashboardPeriod } from "@/lib/widgets/period";
 import type { WidgetFilter } from "@/lib/widgets/types";
 
 import {
+  COMMISSION_NONE,
   EXCLUDED_ALL_KEY,
+  commissionFactorIds,
   excludedRecordIds,
   parseCompEntryInputs,
   ymKey,
+  type CompCommissionBlock,
   type CompEntryInputs,
 } from "./model";
 
-/** Um registro que conta em outro mês, num indicador de um lançamento. */
+/**
+ * Um registro que conta fora do padrão, num lançamento. Vale para UM indicador
+ * (`factorId`) ou para UMA comissão (`commissionId`), nunca os dois.
+ */
 export interface RecordMove {
   planId: string;
   memberId: string;
-  factorId: string;
+  factorId?: string;
+  commissionId?: string;
   recordId: string;
   /** Mês do lançamento de onde ele saiu (onde a escolha está guardada). */
   from: string;
-  /** Mês do lançamento em que ele conta. */
+  /**
+   * Mês do lançamento em que ele conta. Na comissão pode ser também
+   * COMMISSION_NONE (não é pago) ou o próprio `from` (conta na origem, mesmo que
+   * o indicador diga outra coisa).
+   */
   to: string;
+  /**
+   * Indicadores em que o registro está DESMARCADO no mês de origem. Só nas
+   * escolhas de comissão: visto do destino, é o que separa "o indicador conta
+   * em novembro" de "o indicador não conta em mês nenhum".
+   */
+  notCounted?: string[];
 }
 
-/** Linha de comp_entries que pode carregar `inputs.moved`. */
+/** Linha de comp_entries que pode carregar `inputs.moved`/`commissionRoutes`. */
 export interface MoveCarrierRow {
   plan_id: string;
   responsible_id: string;
@@ -64,25 +93,38 @@ export function recordMovesFromRows(rows: MoveCarrierRow[]): RecordMove[] {
     String(a.updated_at ?? "").localeCompare(String(b.updated_at ?? ""))
   );
   for (const row of sorted) {
-    const moved = parseCompEntryInputs(row.inputs).moved;
-    if (!moved) continue;
+    const { moved, commissionRoutes, excluded } = parseCompEntryInputs(row.inputs);
     const from = ymKey(row.period_year, row.period_month);
-    for (const [factorId, byRecord] of Object.entries(moved)) {
-      for (const [recordId, to] of Object.entries(byRecord)) {
-        if (to === from) continue; // levar para o próprio mês é não levar
-        byKey.set(
-          [row.plan_id, row.responsible_id, factorId, recordId].join("|"),
-          {
-            planId: row.plan_id,
-            memberId: row.responsible_id,
-            factorId,
-            recordId,
-            from,
-            to,
-          }
+    const add = (
+      where: { factorId: string } | { commissionId: string },
+      recordId: string,
+      to: string,
+      notCounted: string[] = []
+    ) =>
+      byKey.set(
+        [row.plan_id, row.responsible_id, JSON.stringify(where), recordId].join("|"),
+        {
+          planId: row.plan_id,
+          memberId: row.responsible_id,
+          ...where,
+          recordId,
+          from,
+          to,
+          ...(notCounted.length > 0 ? { notCounted } : {}),
+        }
+      );
+    for (const [factorId, byRecord] of Object.entries(moved ?? {}))
+      for (const [recordId, to] of Object.entries(byRecord))
+        // Num indicador, levar para o próprio mês é não levar.
+        if (to !== from) add({ factorId }, recordId, to);
+    for (const [commissionId, byRecord] of Object.entries(commissionRoutes ?? {}))
+      for (const [recordId, to] of Object.entries(byRecord))
+        add(
+          { commissionId },
+          recordId,
+          to,
+          Object.keys(excluded ?? {}).filter((f) => excluded?.[f].includes(recordId))
         );
-      }
-    }
   }
   return [...byKey.values()];
 }
@@ -104,7 +146,7 @@ export async function loadRecordMoves(
       "plan_id, responsible_id, period_year, period_month, inputs, updated_at"
     )
     .in("plan_id", opts.planIds)
-    .not("inputs->>moved", "is", null);
+    .or("inputs->>moved.not.is.null,inputs->>commissionRoutes.not.is.null");
   if (opts.memberIds) q = q.in("responsible_id", opts.memberIds);
   const { data, error } = await q;
   if (error) throw new Error(error.message);
@@ -122,7 +164,7 @@ export function movesByMember(moves: RecordMove[]): Map<string, RecordMove[]> {
   return out;
 }
 
-/** O que foge do padrão num indicador, visto de UM mês. */
+/** O que foge do padrão num indicador (ou comissão), visto de UM mês. */
 export interface FactorRoute {
   /** Desmarcados neste mês: não contam. */
   excluded: ReadonlySet<string>;
@@ -151,6 +193,90 @@ export function factorRoute(args: {
     movedOut,
     movedIn,
   };
+}
+
+/**
+ * A rota de uma COMISSÃO: a do indicador sobre o qual ela é paga (`base`), com
+ * as escolhas próprias dela por cima, registro a registro. `moves` = os do
+ * membro neste plano.
+ */
+export function commissionRoute(args: {
+  moves: readonly RecordMove[];
+  commissionId: string;
+  base: FactorRoute;
+  ym: string;
+}): FactorRoute {
+  const own = args.moves.filter((m) => m.commissionId === args.commissionId);
+  if (own.length === 0) return args.base;
+  const excluded = new Set(args.base.excluded);
+  const movedOut = new Map(args.base.movedOut);
+  const movedIn = new Map(args.base.movedIn);
+  for (const m of own) {
+    excluded.delete(m.recordId);
+    movedOut.delete(m.recordId);
+    movedIn.delete(m.recordId);
+    if (m.to === COMMISSION_NONE) excluded.add(m.recordId);
+    // Conta na origem: volta a valer a data do registro, sem exceção nenhuma.
+    else if (m.to === m.from) continue;
+    else if (m.to === args.ym) movedIn.set(m.recordId, m.from);
+    else movedOut.set(m.recordId, m.to);
+  }
+  return { excluded, movedOut, movedIn };
+}
+
+/** De onde um registro com alguma escolha veio. */
+export interface RecordOrigin {
+  ym: string;
+  /** Indicadores em que ele não conta nem lá. */
+  notCounted: readonly string[];
+}
+
+/**
+ * Mês de ORIGEM de cada registro com alguma escolha: onde ele conta quando nada
+ * diz o contrário. A tela precisa disso para o registro que está na lista só
+ * porque a comissão (ou outro indicador) o trouxe.
+ */
+export function recordOrigins(
+  moves: readonly RecordMove[]
+): Map<string, RecordOrigin> {
+  const out = new Map<string, RecordOrigin>();
+  for (const m of moves)
+    out.set(m.recordId, {
+      ym: m.from,
+      notCounted: m.notCounted ?? out.get(m.recordId)?.notCounted ?? [],
+    });
+  return out;
+}
+
+/**
+ * Onde o registro conta HOJE num indicador (ou, com `commissionId`, numa
+ * comissão paga sobre ele), visto do mês em tela. `route` é a do indicador ou a
+ * da comissão; `origin` só para registro cuja data NÃO é do mês em tela.
+ */
+export function routeTargetOf(args: {
+  route: FactorRoute;
+  recordId: string;
+  factorId: string;
+  commissionId?: string;
+  origin: RecordOrigin | null;
+  moves: readonly RecordMove[];
+}): RouteTarget {
+  const { route, recordId, origin } = args;
+  if (route.excluded.has(recordId)) return "none";
+  const out = route.movedOut.get(recordId);
+  if (out != null) return out;
+  if (route.movedIn.has(recordId) || origin == null) return "here";
+  // Conta na origem — a menos que o indicador o tenha desmarcado lá e a
+  // comissão, se for ela, não tenha escolha própria.
+  const chosen =
+    args.commissionId != null &&
+    args.moves.some(
+      (m) => m.commissionId === args.commissionId && m.recordId === recordId
+    );
+  return !chosen &&
+    [args.factorId, EXCLUDED_ALL_KEY].some((f) => origin.notCounted.includes(f))
+    ? "none"
+    : origin.ym;
 }
 
 /** Ids que a janela de datas do mês NÃO pode contar (ver cabeçalho). */
@@ -231,13 +357,21 @@ export function adjustedRecordIds(args: {
   moves: readonly RecordMove[];
   ym: string;
   factorIds: readonly string[];
+  /** Comissões a considerar; ausente = só os indicadores. */
+  commissionIds?: readonly string[];
 }): Set<string> {
   const out = new Set<string>();
   const known = new Set(args.factorIds);
+  const commissions = new Set(args.commissionIds ?? []);
   for (const factorId of args.factorIds)
     for (const id of excludedRecordIds(args.inputs, factorId)) out.add(id);
   for (const m of args.moves)
-    if (known.has(m.factorId) && (m.from === args.ym || m.to === args.ym))
+    if (
+      (m.factorId != null
+        ? known.has(m.factorId)
+        : m.commissionId != null && commissions.has(m.commissionId)) &&
+      (m.from === args.ym || m.to === args.ym)
+    )
       out.add(m.recordId);
   return out;
 }
@@ -250,6 +384,10 @@ export type RouteTarget = "here" | "none" | (string & {});
 export interface RouteChange {
   recordId: string;
   to: RouteTarget;
+  /** Indicadores em que a escolha vale (mudam meta e atingimento). */
+  factorIds: string[];
+  /** Comissões em que a escolha vale (muda só o que é pago). */
+  commissionIds: string[];
 }
 
 /** Lançamento de um mês do membro no plano, como a gravação o enxerga. */
@@ -266,25 +404,30 @@ export interface RouteChangeResult {
   affected: string[];
 }
 
+/** Situação do registro num mês: dentro/fora por escolha, ou pela data dele. */
+type RouteStatus = "in" | "out" | "own";
+
 /**
  * Aplica as escolhas da tela sobre os lançamentos do membro no plano — PURA.
  *
- * `ym` é o mês em tela e `scope` os indicadores em que a escolha vale. A
- * escolha é um DELTA (só os registros mexidos), então nada que não está na tela
- * se perde. O movimento mora sempre no lançamento de ORIGEM: mudar o destino de
- * um registro já levado reescreve a escolha original em vez de empilhar outra.
+ * `ym` é o mês em tela. As escolhas são um DELTA (só os registros mexidos),
+ * então nada que não está na tela se perde. Elas moram sempre no lançamento de
+ * ORIGEM do registro: mudar o destino de um já levado reescreve a escolha
+ * original em vez de empilhar outra.
  */
 export function applyRouteChanges(args: {
   /** Todos os indicadores do plano (para desfazer a chave legada "*"). */
   factorIds: readonly string[];
-  scope: readonly string[];
+  /** Todas as comissões do plano: as não marcadas precisam ficar como estão. */
+  commissions: readonly CompCommissionBlock[];
   ym: string;
   entries: readonly RouteEntry[];
   changes: readonly RouteChange[];
 }): RouteChangeResult {
   const { ym, factorIds } = args;
-  const before = new Map(args.entries.map((e) => [e.ym, e.inputs]));
-  const work = new Map(
+  type State = Map<string, CompEntryInputs>;
+  const before: State = new Map(args.entries.map((e) => [e.ym, e.inputs]));
+  const work: State = new Map(
     args.entries.map((e) => [e.ym, structuredClone(e.inputs)])
   );
   if (!work.has(ym)) work.set(ym, parseCompEntryInputs(null));
@@ -319,67 +462,147 @@ export function applyRouteChanges(args: {
     touched.add(month);
   };
 
-  const setMoved = (
+  /** Grava (ou apaga, com `to` nulo) o destino numa chave de `moved`/comissão. */
+  const setTarget = (
+    field: "moved" | "commissionRoutes",
     month: string,
-    fid: string,
+    key: string,
     id: string,
     to: string | null
   ) => {
     const inputs = work.get(month);
-    if (!inputs || (inputs.moved?.[fid]?.[id] ?? null) === to) return;
-    const byRecord = { ...(inputs.moved?.[fid] ?? {}) };
+    if (!inputs || (inputs[field]?.[key]?.[id] ?? null) === to) return;
+    const byRecord = { ...(inputs[field]?.[key] ?? {}) };
     if (to == null) delete byRecord[id];
     else byRecord[id] = to;
-    const moved = { ...(inputs.moved ?? {}) };
-    if (Object.keys(byRecord).length > 0) moved[fid] = byRecord;
-    else delete moved[fid];
-    if (Object.keys(moved).length > 0) inputs.moved = moved;
-    else delete inputs.moved;
+    const all = { ...(inputs[field] ?? {}) };
+    if (Object.keys(byRecord).length > 0) all[key] = byRecord;
+    else delete all[key];
+    if (Object.keys(all).length > 0) inputs[field] = all;
+    else delete inputs[field];
     touched.add(month);
   };
 
-  /** Situação do registro num mês: "in"/"out" por escolha, "own" = pela data. */
-  const statusIn = (
-    state: Map<string, CompEntryInputs>,
+  /** Lançamentos que guardam o destino do registro nesta chave. */
+  const carriers = (
+    state: State,
+    field: "moved" | "commissionRoutes",
+    key: string,
+    id: string
+  ) =>
+    [...new Set([...order, ym])].filter(
+      (m) => state.get(m)?.[field]?.[key]?.[id] != null
+    );
+
+  /** Mês de origem do registro: o de qualquer escolha dele, senão o da tela. */
+  const originOf = (id: string): string =>
+    order
+      .filter((m) => {
+        const i = before.get(m);
+        return [
+          ...Object.values(i?.moved ?? {}),
+          ...Object.values(i?.commissionRoutes ?? {}),
+        ].some((byRecord) => byRecord[id] != null);
+      })
+      .at(-1) ?? ym;
+
+  const factorStatus = (
+    state: State,
     month: string,
     fid: string,
     id: string
-  ): "in" | "out" | "own" => {
+  ): RouteStatus => {
     if (excludedRecordIds(state.get(month), fid).includes(id)) return "out";
-    const home = [...order]
-      .reverse()
-      .concat(ym)
-      .find((m) => {
-        const to = state.get(m)?.moved?.[fid]?.[id];
-        return to != null && to !== m;
-      });
+    const home = carriers(state, "moved", fid, id)
+      .filter((m) => state.get(m)?.moved?.[fid]?.[id] !== m)
+      .at(-1);
     if (home == null) return "own";
     return state.get(home)?.moved?.[fid]?.[id] === month ? "in" : "out";
   };
 
-  for (const fid of args.scope) {
-    for (const { recordId: id, to } of args.changes) {
-      const target = to === "here" || to === "none" ? ym : to;
-      const carriers = order.filter(
-        (m) => work.get(m)?.moved?.[fid]?.[id] != null
-      );
-      const home = carriers.at(-1) ?? ym;
-      const months = new Set([ym, home, target]);
+  const commissionStatus = (
+    state: State,
+    month: string,
+    block: CompCommissionBlock,
+    fid: string,
+    id: string
+  ): RouteStatus => {
+    const home = carriers(state, "commissionRoutes", block.id, id).at(-1);
+    if (home == null) return factorStatus(state, month, fid, id);
+    const to = state.get(home)?.commissionRoutes?.[block.id]?.[id];
+    if (to === home) return "own";
+    return to === month ? "in" : "out";
+  };
+
+  /** Destino do registro num indicador: "none", o mês, ou a própria origem. */
+  const factorTarget = (state: State, fid: string, id: string, origin: string) => {
+    const home = carriers(state, "moved", fid, id).at(-1);
+    const target = home ? (state.get(home)?.moved?.[fid]?.[id] ?? origin) : origin;
+    return excludedRecordIds(state.get(target), fid).includes(id)
+      ? COMMISSION_NONE
+      : target;
+  };
+
+  for (const { recordId: id, to, factorIds: scope, commissionIds } of args.changes) {
+    const target = to === "here" || to === "none" ? ym : to;
+    const origin = originOf(id);
+    const months = new Set([ym, origin, target]);
+
+    for (const fid of scope) {
+      const from = carriers(work, "moved", fid, id);
+      const home = from.at(-1) ?? origin;
+      months.add(home);
       const previous = work.get(home)?.moved?.[fid]?.[id];
       if (previous) months.add(previous);
-
-      for (const dup of carriers.slice(0, -1)) setMoved(dup, fid, id, null);
-      setMoved(home, fid, id, target === home ? null : target);
+      for (const dup of from.slice(0, -1)) setTarget("moved", dup, fid, id, null);
+      setTarget("moved", home, fid, id, target === home ? null : target);
       setExcluded(ym, fid, id, to === "none");
       // "Contar em janeiro" é uma ordem sobre janeiro também: um desmarcado
       // antigo de lá a anularia sem aviso.
       if (target !== ym) setExcluded(target, fid, id, false);
+    }
 
-      for (const month of months)
-        if (
-          statusIn(before, month, fid, id) !== statusIn(work, month, fid, id)
-        )
-          affected.add(month);
+    for (const block of args.commissions) {
+      const quantities = commissionFactorIds(block);
+      const [main] = quantities;
+      if (main == null) continue; // só depende da meta: segue o indicador
+      const from = carriers(work, "commissionRoutes", block.id, id);
+      const home = from.at(-1) ?? origin;
+      const own = work.get(home)?.commissionRoutes?.[block.id]?.[id];
+      months.add(home);
+      if (own && own !== COMMISSION_NONE) months.add(own);
+      // Marcada: vai para onde a pessoa mandou. Não marcada: fica como contava,
+      // mesmo que o indicador que ela acompanhava tenha mudado agora.
+      const wanted = commissionIds.includes(block.id)
+        ? to === "none"
+          ? COMMISSION_NONE
+          : target
+        : (own ?? factorTarget(before, main, id, origin));
+      // Só o que DIFERE do indicador vira escolha própria — igual a ele, ela
+      // volta a acompanhá-lo.
+      const follows = quantities.every(
+        (fid) => factorTarget(work, fid, id, origin) === wanted
+      );
+      for (const dup of from.slice(0, -1))
+        setTarget("commissionRoutes", dup, block.id, id, null);
+      setTarget("commissionRoutes", home, block.id, id, follows ? null : wanted);
+    }
+
+    for (const month of months) {
+      const changed =
+        scope.some(
+          (fid) =>
+            factorStatus(before, month, fid, id) !==
+            factorStatus(work, month, fid, id)
+        ) ||
+        args.commissions.some((block) =>
+          commissionFactorIds(block).some(
+            (fid) =>
+              commissionStatus(before, month, block, fid, id) !==
+              commissionStatus(work, month, block, fid, id)
+          )
+        );
+      if (changed) affected.add(month);
     }
   }
 

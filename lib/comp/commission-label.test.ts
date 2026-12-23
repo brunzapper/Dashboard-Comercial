@@ -6,6 +6,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  routeScopeNotes,
+  detailCommissionTags,
+  detailCommissionNote,
+  COMMISSION_OWN_RECORDS_NOTE,
   commissionMemory,
   detailAggNote,
   detailBroughtMissingNote,
@@ -523,5 +527,83 @@ describe("registros que contam em outro mês", () => {
     expect(notas[1]).toContain("clique em Recalcular");
     expect(notas[2]).toContain("Novembro/2026 já estava publicado");
     expect(routeSavedNotes({})).toEqual([]);
+  });
+});
+
+describe("comissão com escolha própria de registros", () => {
+  it("a memória de cálculo diz que os registros foram ajustados à parte", () => {
+    const base = block({
+      label: "Outbound",
+      tierBy: "realized",
+      triggerValue: 100,
+      triggerMoney: true,
+      tier: { fromPct: 1, ratePct: 50 },
+      basis: 100,
+      basisLabel: "Outbound",
+      basisMoney: true,
+      value: 50,
+    });
+    const sem = commissionMemory(base);
+    const com = commissionMemory({ ...base, ownRecords: true });
+    expect(com.formula).toBe(sem.formula);
+    expect(com.tierNote).toBe(`${sem.tierNote}; ${COMMISSION_OWN_RECORDS_NOTE}`);
+    // Zerada por falta de faixa também precisa dizer por quê.
+    expect(commissionMemory({ ...base, tier: null, ownRecords: true }).tierNote).toContain(
+      COMMISSION_OWN_RECORDS_NOTE
+    );
+  });
+
+  it("frase e etiquetas de quem ela conta diferente", () => {
+    expect(detailCommissionNote("Outbound", ["2027-01"])).toBe(
+      'A comissão "Outbound" conta diferente deste indicador: 1 registro conta em janeiro/2027.'
+    );
+    expect(detailCommissionNote("Outbound", ["2027-01", "none", "here", "none"])).toBe(
+      'A comissão "Outbound" conta diferente deste indicador: 1 registro conta neste mês, 2 registros não contam e 1 registro conta em janeiro/2027.'
+    );
+    const duas = [
+      { label: "Outbound", to: "none" as const },
+      { label: "Pela meta", to: "here" as const },
+    ];
+    expect(detailCommissionTags(duas.slice(0, 1), false)).toEqual(["Comissão: não conta"]);
+    expect(detailCommissionTags(duas, true)).toEqual([
+      "Outbound: não conta",
+      "Pela meta: neste mês",
+    ]);
+    expect(detailCommissionTags([{ label: "Outbound", to: "2027-01" }], false)).toEqual([
+      "Comissão: janeiro/2027",
+    ]);
+  });
+
+  it("consequência do que está marcado: diz se a meta muda ou não", () => {
+    const base = { commissions: [], factors: [], keptCommissions: [], otherMonth: false };
+    expect(routeScopeNotes(base)).toEqual([]);
+    expect(routeScopeNotes({ ...base, commissions: ["Outbound"] })).toEqual([
+      "Só a comissão muda. Os indicadores, a meta e o atingimento ficam como estão.",
+    ]);
+    expect(routeScopeNotes({ ...base, commissions: ["Outbound"], otherMonth: true })[1]).toContain(
+      "faixa que a pessoa atingir lá"
+    );
+    const indicador = routeScopeNotes({
+      ...base,
+      factors: [{ label: "Totais", tierOf: ["Pela meta"] }],
+      keptCommissions: ["Pela meta"],
+      otherMonth: true,
+    });
+    expect(indicador).toEqual([
+      'A comissão "Pela meta" continua contando os mesmos registros de hoje.',
+      'O atingimento de Totais define a faixa de "Pela meta": a taxa pode mudar junto.',
+    ]);
+  });
+
+  it("abertura avisa que dá para mudar só a comissão, quando o plano tem uma", () => {
+    expect(routeIntroNote("2026-12", "2026-12")).not.toContain("comissão");
+    expect(routeIntroNote("2026-12", "2026-12", true)).toContain("se muda só a comissão");
+  });
+
+  it("depois de aplicar: leitura que falhou não passa em silêncio", () => {
+    expect(routeSavedNotes({ recalculated: ["2026-12"], failed: ["2026-12"] })).toEqual([
+      "Dezembro/2026 foi recalculado.",
+      "Dezembro/2026: parte dos registros não pôde ser lida e o valor pode ter saído menor. Clique em Recalcular nesse mês para tentar de novo.",
+    ]);
   });
 });

@@ -1,3 +1,5 @@
+// Versão: 2.1 | Data: 22/12/2026
+// v2.1: COMISSÃO com escolha própria — consulta à parte, só quando há escolha.
 // Versão: 1.7 | Data: 22/12/2026 (v1.7: registros que contam em OUTRO mês — o
 // levado sai da janela, o trazido entra uma vez pelo id com o mesmo recorte do
 // indicador, o derivado segue a escolha dele e falha de leitura não calcula)
@@ -1314,15 +1316,17 @@ describe("recomputePlanMonth — registros que contam em outro mês", () => {
   function setup(opts: {
     entries: ReturnType<typeof entryRow>[];
     movesError?: boolean;
+    /** A busca dos registros trazidos falha. */
+    failLegs?: boolean;
     config?: unknown;
   }) {
     const writes: Record<string, unknown>[] = [];
     const fake = fakeSupabase({
       rpc: {
-        run_widget_query: (args) => ({
-          data: [{ metric_1: isLeg(args) ? 5 : 80 }],
-          error: null,
-        }),
+        run_widget_query: (args) =>
+          opts.failLegs && isLeg(args)
+            ? { data: null, error: { message: "tempo esgotado" } }
+            : { data: [{ metric_1: isLeg(args) ? 5 : 80 }], error: null },
       },
       tables: {
         responsibles: responsiblesHandler,
@@ -1343,7 +1347,11 @@ describe("recomputePlanMonth — registros que contam em outro mês", () => {
             return { data: opts.entries.filter((e) => e.period_month === month) };
           if (opts.movesError) return { data: null, error: { message: "caiu" } };
           return {
-            data: opts.entries.filter((e) => "moved" in (e.inputs as object)),
+            data: opts.entries.filter(
+              (e) =>
+                "moved" in (e.inputs as object) ||
+                "commissionRoutes" in (e.inputs as object)
+            ),
           };
         },
       },
@@ -1468,6 +1476,106 @@ describe("recomputePlanMonth — registros que contam em outro mês", () => {
       f_r: 85,
       "f_d@f_v": 85,
       "f_d@f_r": 85,
+    });
+  });
+
+  describe("só na comissão", () => {
+    const comissao = (over: Record<string, unknown> = {}) => ({
+      ...CONFIG,
+      commissions: [
+        {
+          id: "c_v",
+          label: "% sobre Vendas",
+          triggerFactorId: "f_v",
+          basisKind: "factor",
+          basisFactorId: "f_v",
+          tierBy: "realized",
+          kind: "pct",
+          tiers: [{ fromPct: 0, ratePct: 10 }],
+          ...over,
+        },
+      ],
+    });
+    const SO_COMISSAO = entryRow(6, {
+      commissionRoutes: { c_v: { [TRAZIDO]: "2026-07" } },
+    });
+
+    it("no destino, a comissão conta a venda e o indicador segue igual", async () => {
+      const { run, writes, calls } = setup({ entries: [SO_COMISSAO], config: comissao() });
+      const out = await run(7);
+      expect(out).toMatchObject({ ok: true, queryErrors: 0 });
+      expect(realizedOf(writes)).toMatchObject({ f_v: 80, "com:c_v:f_v@f_v": 85 });
+      expect(realizedOf(writes)).not.toHaveProperty("com:c_v:f_r@f_r");
+      // A venda entra pelo id, com o recorte da pessoa — como no indicador.
+      for (const a of calls("value").filter(isLeg)) expect(respFilterOf(a)).toEqual([M1, M1A]);
+    });
+
+    it("na origem, só a comissão deixa de contar", async () => {
+      const { run, writes, calls } = setup({ entries: [SO_COMISSAO], config: comissao() });
+      await run(6);
+      expect(realizedOf(writes)).toHaveProperty("com:c_v:f_v@f_v");
+      const comPulo = calls("value").filter((a) =>
+        filtersOf(a).some((x) => x.field === "id" && x.op === "neq" && x.value === TRAZIDO)
+      );
+      const semPulo = calls("value").filter(
+        (a) => !filtersOf(a).some((x) => x.field === "id")
+      );
+      expect(comPulo.length).toBeGreaterThan(0);
+      expect(semPulo.length).toBeGreaterThan(0);
+    });
+
+    it("sem escolha própria não há consulta nem chave a mais", async () => {
+      const com = setup({ entries: [JUNHO], config: comissao() });
+      await com.run(7);
+      const sem = setup({ entries: [JUNHO] });
+      await sem.run(7);
+      expect(com.calls("value")).toHaveLength(sem.calls("value").length);
+      expect(Object.keys(realizedOf(com.writes)).some((k) => k.startsWith("com:"))).toBe(false);
+    });
+
+    it("sobre um derivado: relê cada origem com a escolha da comissão", async () => {
+      const derivado = {
+        id: "f_d",
+        label: "Vendas − Reuniões",
+        weightPct: 0,
+        metricKey: "comp_d",
+        money: true,
+        realizedFrom: "indicators",
+        formula: {
+          tokens: [
+            { kind: "field", ref: "comp:f:f_v:realizado" },
+            { kind: "op", op: "-" },
+            { kind: "field", ref: "comp:f:f_r:realizado" },
+          ],
+        },
+        sources: [],
+      };
+      const config = {
+        ...comissao({ basisFactorId: "f_d", tierBy: "attainment" }),
+        factors: [...CONFIG.factors, derivado],
+      };
+      const { run, writes } = setup({ entries: [SO_COMISSAO], config });
+      await run(7);
+      expect(realizedOf(writes)).toMatchObject({
+        f_v: 80,
+        "f_d@f_v": 80,
+        "com:c_v:f_d@f_v": 85,
+        "com:c_v:f_d@f_r": 85,
+      });
+    });
+
+    it("falha ao ler os registros da comissão: avisa nela e não derruba o indicador", async () => {
+      const { run, writes } = setup({
+        entries: [SO_COMISSAO],
+        config: comissao(),
+        failLegs: true,
+      });
+      const out = await run(7);
+      expect(out).toMatchObject({ ok: true, queryErrors: 1 });
+      expect(realizedOf(writes)).toMatchObject({ f_v: 80, "com:c_v:f_v@f_v": null });
+      const errors = (writes[0].computed as { errors: Record<string, string> }).errors;
+      expect(Object.keys(errors)).toEqual(["com:c_v"]);
+      expect(errors["com:c_v"]).toContain("% sobre Vendas");
     });
   });
 

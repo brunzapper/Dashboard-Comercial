@@ -199,6 +199,7 @@ export function CompOverview(props: CompOverviewProps) {
         props.recordMoves.filter((m) => m.planId === plan.id)
       );
       const factorIds = config.factors.map((f) => f.id);
+      const commissionIds = (config.commissions ?? []).map((b) => b.id);
       for (const member of members) {
         const entry = entryByKey.get(`${plan.id}:${member.id}`) ?? null;
         let total: number | null = null;
@@ -219,6 +220,7 @@ export function CompOverview(props: CompOverviewProps) {
           moves: planMoves.get(member.id) ?? [],
           ym,
           factorIds,
+          commissionIds,
         }).size;
         out.push({ plan, config, member, entry, total, adjusted });
       }

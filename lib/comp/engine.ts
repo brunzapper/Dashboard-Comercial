@@ -1,3 +1,11 @@
+// Versão: 2.2 | Data: 22/12/2026
+// v2.2 (22/12/2026): COMISSÃO com escolha própria de registros. Depois dos
+// indicadores, cada bloco com escolha que o separa do indicador consulta a
+// quantidade dele de novo, com a rota da comissão (commissionRoute), e grava em
+// computed.realized[commissionOriginKey(...)] — computeEntry paga sobre ela sem
+// tocar no realizado nem no atingimento. Sem escolha própria (o caso comum) não
+// há consulta a mais. Falha dessa consulta conta em queryErrors e vira aviso na
+// própria comissão (commissionErrorKey), para um zero nunca passar em silêncio.
 // Versão: 2.1 | Data: 22/12/2026
 // v2.1 (22/12/2026): CONTAR EM OUTRO MÊS. O recompute lê os movimentos de
 // registros do plano (inputs.moved de QUALQUER mês — é o destino que precisa
@@ -103,6 +111,10 @@ import {
   factorTargetCurrencies,
   lastDayOfMonth,
   monthPeriod,
+  commissionErrorKey,
+  commissionFactorIds,
+  commissionLabel,
+  commissionOriginKey,
   derivedOriginKey,
   derivedSourceFactorIds,
   isDerivedFactor,
@@ -116,6 +128,7 @@ import {
 } from "./model";
 import {
   anyMonthPeriod,
+  commissionRoute,
   factorRoute,
   loadRecordMoves,
   movesByMember,
@@ -123,6 +136,7 @@ import {
   routeIncludeIds,
   sameRoute,
   skipRecordFilters,
+  type FactorRoute,
   type RecordMove,
 } from "./record-routing";
 
@@ -531,18 +545,17 @@ export async function recomputePlanMonth(
         factorRoute({ inputs: memberInputs, moves: memberMoves, factorId, ym });
       const realized: Record<string, number | null> = {};
       const errors: Record<string, string> = {};
-      // Consulta do realizado de UM indicador de registros, com a rota de
-      // `routedBy` (o próprio, ou o derivado que o lê como origem).
+      // Consulta do realizado de UM indicador de registros com a rota dada (a
+      // dele, a do derivado que o lê como origem, ou a de uma comissão).
       const queryFactor = async (
-        factor: (typeof config.factors)[number],
-        routedBy: string
+        factor: CompFactor,
+        route: FactorRoute
       ): Promise<{ value: number | null } | { error: string }> => {
         const scope = memberScopeFor(factor, member.id, canon, nameById);
         if ("error" in scope) return { error: scope.error };
         // Uma alternativa (o caso clássico) entra direto nos filtros — a
         // consulta sai idêntica à de antes; 2+ viram filterAlternatives.
         const single = scope.alternatives.length === 1;
-        const route = routeOf(routedBy);
         // Os que não contam por aqui ficam no recorte BASE: valem para toda
         // alternativa de crédito (o choke point faz E de `filters` com cada
         // uma).
@@ -590,7 +603,7 @@ export async function recomputePlanMonth(
       await Promise.all(
         config.factors.filter((factor) => !isDerivedFactor(factor)).map((factor) =>
           runLimited(async () => {
-            const res = await queryFactor(factor, factor.id);
+            const res = await queryFactor(factor, routeOf(factor.id));
             if ("error" in res) {
               realized[factor.id] = null;
               errors[factor.id] = res.error;
@@ -613,7 +626,7 @@ export async function recomputePlanMonth(
                 realized[key] = realized[origin.id] ?? null;
                 return;
               }
-              const res = await queryFactor(origin, derived.id);
+              const res = await queryFactor(origin, routeOf(derived.id));
               if ("error" in res) {
                 realized[key] = null;
                 errors[derived.id] = res.error;
@@ -635,6 +648,40 @@ export async function recomputePlanMonth(
           errors[factor.id] = `Indicador de origem sem resultado: ${labels.join(", ")}.`;
         }
       }
+      // Comissão com escolha própria: a quantidade sobre a qual ela é paga, sem
+      // tocar no indicador. Rota igual à dele ⇒ nenhuma chave (acompanha-o).
+      await Promise.all(
+        (config.commissions ?? []).flatMap((block, i) =>
+          commissionFactorIds(block).flatMap((factorId) => {
+            const factor = config.factors.find((f) => f.id === factorId);
+            if (!factor) return [];
+            const base = routeOf(factorId);
+            const route = commissionRoute({
+              moves: memberMoves,
+              commissionId: block.id,
+              base,
+              ym,
+            });
+            if (sameRoute(route, base)) return [];
+            const origins = isDerivedFactor(factor)
+              ? derivedSourceFactorIds(factor)
+              : [factorId];
+            return origins.map((originId) =>
+              runLimited(async () => {
+                const origin = config.factors.find((f) => f.id === originId);
+                if (!origin || isDerivedFactor(origin)) return;
+                const key = commissionOriginKey(block.id, factorId, originId);
+                const res = await queryFactor(origin, route);
+                if ("error" in res) {
+                  realized[key] = null;
+                  errors[commissionErrorKey(block.id)] = `${commissionLabel(block, i)}: ${res.error}`;
+                  queryErrors += 1;
+                } else realized[key] = res.value;
+              })
+            );
+          })
+        )
+      );
       const computed: CompComputedRaw = {
         v: 1,
         at: nowIso,

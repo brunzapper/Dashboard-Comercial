@@ -54,8 +54,10 @@ vi.mock("@/app/(app)/operacao/remuneracao/detail-actions", () => ({
     memberLabel: "Ana",
     apuracaoShifted: false,
     apurado: "2026-08",
-    factors: [{ id: "reunioes", label: "Reuniões", adjusted: 0 }],
+    factors: [{ id: "reunioes", label: "Reuniões", adjusted: 0, tierOf: [] }],
     vigencia: null,
+    commissions: [],
+    impact: {},
     detail: {
       factorId: "reunioes",
       label: "Reuniões",

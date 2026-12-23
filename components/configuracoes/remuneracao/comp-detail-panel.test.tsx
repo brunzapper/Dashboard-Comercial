@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+// Versão: 2.1 | Data: 22/12/2026
+// v2.1: "Marque onde isso vale" — comissões e indicadores que os registros
+// escolhidos afetam. Pinos: o padrão mexe SÓ na comissão (a meta não muda sem
+// alguém marcar), desfazer volta tudo, e cada registro leva só o que é dele.
 // Versão: 2.0 | Data: 22/12/2026
 // v2.0: tela "Registros que contam". O que está pinado é o que faz o caminho se
 // explicar e não deixa ninguém errar em silêncio: a abertura diz o que conta por
@@ -13,11 +17,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   CompDetailFactor,
+  CompDetailImpact,
   CompDetailRecordRow,
   FactorDetailResult,
 } from "@/lib/comp/detail";
 import { saveRecordRoutes } from "@/app/(app)/operacao/remuneracao/actions";
 import { loadCompFactorDetail } from "@/app/(app)/operacao/remuneracao/detail-actions";
+import type { RouteTarget } from "@/lib/comp/record-routing";
 import { notifyActionError } from "@/lib/feedback/notify";
 
 import { CompDetailPanel } from "./comp-detail-panel";
@@ -43,6 +49,8 @@ const row = (
   excluded: false,
   movedTo: null,
   movedFrom: null,
+  origin: null,
+  commissions: [],
   ...over,
 });
 
@@ -79,20 +87,49 @@ const detail = (
 });
 
 type Loaded = Extract<FactorDetailResult, { ok: true }>;
-const loaded = (over: Partial<Loaded> = {}): Loaded => ({
-  ok: true,
-  planName: "Plano A",
-  memberLabel: "Ana",
-  apuracaoShifted: false,
-  apurado: "2026-12",
-  factors: [{ id: "f_v", label: "Vendas", adjusted: 0 }],
-  vigencia: null,
-  detail: detail([row(A, "Negócio A"), row(B, "Negócio B")]),
-  ...over,
-});
+/** Todo registro da lista participa de tudo que o plano tem, onde já conta. */
+const impactOf = (l: Pick<Loaded, "detail" | "factors" | "commissions">) =>
+  Object.fromEntries(
+    l.detail.operands
+      .flatMap((o) => o.rows)
+      .map((r): [string, CompDetailImpact] => {
+        const now: RouteTarget = r.excluded ? "none" : (r.movedTo ?? "here");
+        return [
+          r.id,
+          {
+            factors: Object.fromEntries(l.factors.map((f) => [f.id, now])),
+            commissions: Object.fromEntries(
+              l.commissions.map((c) => [
+                c.id,
+                r.commissions.find((x) => x.id === c.id)?.to ?? now,
+              ])
+            ),
+          },
+        ];
+      })
+  );
+const loaded = (over: Partial<Loaded> = {}): Loaded => {
+  const base = {
+    ok: true as const,
+    planName: "Plano A",
+    memberLabel: "Ana",
+    apuracaoShifted: false,
+    apurado: "2026-12",
+    factors: [{ id: "f_v", label: "Vendas", adjusted: 0, tierOf: [] }],
+    commissions: [],
+    vigencia: null,
+    detail: detail([row(A, "Negócio A"), row(B, "Negócio B")]),
+    ...over,
+  };
+  return { impact: impactOf(base), ...base };
+};
 const DOIS = [
-  { id: "f_v", label: "Vendas", adjusted: 0 },
-  { id: "f_o", label: "Outbound", adjusted: 2 },
+  { id: "f_v", label: "Vendas", adjusted: 0, tierOf: ["Pela meta"] },
+  { id: "f_o", label: "Outbound", adjusted: 2, tierOf: [] },
+];
+const COMISSOES = [
+  { id: "c_t", label: "Pela meta" },
+  { id: "c_o", label: "50% Outbound" },
 ];
 
 vi.mock("@/app/(app)/operacao/remuneracao/detail-actions", () => ({
@@ -133,6 +170,9 @@ const abrir = (titulo: string) => fireEvent.click(contaEm(titulo));
 const escolher = (nome: string | RegExp) =>
   fireEvent.click(screen.getByRole("button", { name: nome }));
 const aplicar = () => screen.getByRole("button", { name: "Aplicar e recalcular" });
+const caixa = (nome: string | RegExp) => screen.getByRole("checkbox", { name: nome });
+const caixaUnica = () => screen.queryByRole("checkbox");
+const pedido = () => vi.mocked(saveRecordRoutes).mock.calls.at(-1)?.[0].changes;
 
 beforeEach(() => {
   if (!("ResizeObserver" in globalThis))
@@ -217,7 +257,7 @@ describe("mudar onde um registro conta", () => {
     expect(screen.getByText("1 registro não conta.")).toBeInTheDocument();
     expect(saveRecordRoutes).not.toHaveBeenCalled();
     // Um indicador só: nada a perguntar.
-    expect(screen.queryByText("Isso vale para:")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).toBeNull();
 
     vi.mocked(loadCompFactorDetail).mockResolvedValue(
       loaded({ detail: detail([row(A, "Negócio A"), row(B, "Negócio B", { excluded: true })]) })
@@ -231,9 +271,7 @@ describe("mudar onde um registro conta", () => {
       responsibleId: "m1",
       year: 2026,
       month: 12,
-      factorId: "f_v",
-      allFactors: false,
-      changes: [{ recordId: B, to: "none" }],
+      changes: [{ recordId: B, to: "none", factorIds: ["f_v"], commissionIds: [] }],
     });
     expect(loadCompFactorDetail).toHaveBeenCalledTimes(2);
     expect(contaEm("Negócio B")).toHaveTextContent("Não conta");
@@ -257,37 +295,39 @@ describe("mudar onde um registro conta", () => {
     fireEvent.click(aplicar());
     const status = await screen.findByRole("status");
     expect(vi.mocked(saveRecordRoutes).mock.calls[0][0].changes).toEqual([
-      { recordId: A, to: "2027-01" },
+      { recordId: A, to: "2027-01", factorIds: ["f_v"], commissionIds: [] },
     ]);
     expect(status).toHaveTextContent("Janeiro/2027 ainda não foi recalculado");
     expect(status).toHaveTextContent("Dezembro/2026 já estava publicado");
   });
 
-  it("mais de um indicador: pergunta para quais vale antes de deixar aplicar", async () => {
+  it("mais de um indicador e nenhuma comissão: pergunta antes de deixar aplicar", async () => {
     await renderPanel(loaded({ factors: DOIS }));
     abrir("Negócio A");
     escolher(/^Não contar/);
-    expect(screen.getByText("Isso vale para:")).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Só Vendas" })).not.toBeChecked();
+    expect(caixa("Vendas")).not.toBeChecked();
+    expect(caixa("Outbound")).not.toBeChecked();
     expect(aplicar()).toBeDisabled();
-    fireEvent.click(
-      screen.getByRole("radio", { name: "Todos os indicadores (Vendas e Outbound)" })
-    );
+    expect(
+      screen.getByText("Marque pelo menos uma comissão ou um indicador para aplicar.")
+    ).toBeInTheDocument();
+    escolher("Marcar todos");
     fireEvent.click(aplicar());
-    await waitFor(() => expect(saveRecordRoutes).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(saveRecordRoutes).mock.calls[0][0].allFactors).toBe(true);
     await screen.findByRole("status");
+    expect(pedido()).toEqual([
+      { recordId: A, to: "none", factorIds: ["f_v", "f_o"], commissionIds: [] },
+    ]);
 
     // A próxima mudança pergunta de novo: nada vem marcado da anterior.
     abrir("Negócio B");
     escolher(/^Não contar/);
-    for (const r of screen.getAllByRole("radio")) expect(r).not.toBeChecked();
-    expect(aplicar()).toBeDisabled();
-    fireEvent.click(screen.getByRole("radio", { name: "Só Vendas" }));
+    expect(caixa("Vendas")).not.toBeChecked();
+    fireEvent.click(caixa("Vendas"));
+    expect(aplicar()).toBeEnabled();
     escolher("Descartar");
     abrir("Negócio B");
     escolher(/^Não contar/);
-    expect(screen.getByRole("radio", { name: "Só Vendas" })).not.toBeChecked();
+    expect(caixa("Vendas")).not.toBeChecked();
   });
 
   it("voltar à escolha original desfaz o rascunho; Descartar limpa tudo", async () => {
@@ -325,8 +365,177 @@ describe("mudar onde um registro conta", () => {
     fireEvent.click(aplicar());
     await screen.findByRole("status");
     expect(vi.mocked(saveRecordRoutes).mock.calls[0][0].changes).toEqual([
-      { recordId: A, to: "2026-11" },
+      { recordId: A, to: "2026-11", factorIds: ["f_v"], commissionIds: [] },
     ]);
+  });
+});
+
+describe("marcar onde a escolha vale", () => {
+  const plano = (over: Partial<Loaded> = {}) =>
+    loaded({ factors: DOIS, commissions: COMISSOES, ...over });
+
+  it("o padrão muda só a comissão, e a tela diz que a meta fica como está", async () => {
+    await renderPanel(plano());
+    abrir("Negócio A");
+    escolher(/^Não contar/);
+    expect(caixa("Pela meta")).toBeChecked();
+    expect(caixa("50% Outbound")).toBeChecked();
+    expect(caixa("Vendas")).not.toBeChecked();
+    expect(caixa("Outbound")).not.toBeChecked();
+    expect(
+      screen.getByText(/Só a comissão muda\. Os indicadores, a meta e o atingimento/)
+    ).toBeInTheDocument();
+    fireEvent.click(aplicar());
+    await screen.findByRole("status");
+    expect(pedido()).toEqual([
+      { recordId: A, to: "none", factorIds: [], commissionIds: ["c_t", "c_o"] },
+    ]);
+  });
+
+  it("marcar um indicador avisa que a faixa muda junto; desmarcar comissão, que ela fica", async () => {
+    await renderPanel(plano());
+    abrir("Negócio A");
+    escolher(/^Não contar/);
+    fireEvent.click(caixa("Vendas"));
+    fireEvent.click(caixa("50% Outbound"));
+    expect(screen.queryByText(/Só a comissão muda/)).toBeNull();
+    expect(
+      screen.getByText('A comissão "50% Outbound" continua contando os mesmos registros de hoje.')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('O atingimento de Vendas define a faixa de "Pela meta": a taxa pode mudar junto.')
+    ).toBeInTheDocument();
+    fireEvent.click(aplicar());
+    await screen.findByRole("status");
+    expect(pedido()).toEqual([
+      { recordId: A, to: "none", factorIds: ["f_v"], commissionIds: ["c_t"] },
+    ]);
+  });
+
+  it("só aparece o que os registros afetam, e cada um leva só o que é dele", async () => {
+    // A é Outbound; B não é.
+    const base = plano();
+    await renderPanel({
+      ...base,
+      impact: {
+        [A]: { factors: { f_v: "here", f_o: "here" }, commissions: { c_o: "here" } },
+        [B]: { factors: { f_v: "here" }, commissions: { c_t: "here" } },
+      },
+    });
+    abrir("Negócio B");
+    escolher(/^Não contar/);
+    expect(screen.queryByRole("checkbox", { name: /Outbound/ })).toBeNull();
+    abrir("Negócio A");
+    escolher(/^Não contar/);
+    // Agora aparecem, dizendo que valem para um dos dois.
+    fireEvent.click(caixa(/^Outbound \(1 de 2 registros\)/));
+    expect(caixa(/^50% Outbound \(1 de 2 registros\)/)).toBeChecked();
+    fireEvent.click(aplicar());
+    await screen.findByRole("status");
+    expect(pedido()).toEqual([
+      { recordId: B, to: "none", factorIds: [], commissionIds: ["c_t"] },
+      { recordId: A, to: "none", factorIds: ["f_o"], commissionIds: ["c_o"] },
+    ]);
+  });
+
+  it("voltar a contar no mês dele marca tudo: desfazer é desfazer em todo lugar", async () => {
+    await renderPanel(
+      plano({ detail: detail([row(A, "Fora", { excluded: true }), row(B, "Negócio B")]) })
+    );
+    abrir("Fora");
+    escolher(/^Contar em dezembro\/2026/);
+    for (const c of screen.getAllByRole("checkbox")) expect(c).toBeChecked();
+  });
+
+  it("a linha diz quando só a comissão conta diferente, e dá para desfazer dali", async () => {
+    await renderPanel(
+      plano({
+        commissions: COMISSOES.slice(0, 1),
+        detail: detail([
+          row(A, "Negócio A", {
+            contribution: null,
+            commissions: [{ id: "c_t", label: "Pela meta", to: "2027-01" }],
+          }),
+          row(B, "Negócio B"),
+        ]),
+      })
+    );
+    // Segue contando em dezembro para o indicador.
+    expect(contaEm("Negócio A")).toHaveTextContent("Dezembro/2026");
+    expect(screen.getByText("Comissão: janeiro/2027")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'A comissão "Pela meta" conta diferente deste indicador: 1 registro conta em janeiro/2027.'
+      )
+    ).toBeInTheDocument();
+    // "Contar em dezembro" já é o que o indicador diz, mas muda a comissão.
+    abrir("Negócio A");
+    escolher(/^Contar em dezembro\/2026/);
+    expect(caixaUnica()).toBeNull();
+    fireEvent.click(aplicar());
+    await screen.findByRole("status");
+    expect(pedido()).toEqual([
+      { recordId: A, to: "here", factorIds: [], commissionIds: ["c_t"] },
+    ]);
+  });
+
+  it("trazido só pela comissão: aparece no mês, com a origem, e volta com um clique", async () => {
+    await renderPanel(
+      plano({
+        commissions: COMISSOES.slice(0, 1),
+        detail: detail([
+          row(A, "De novembro", {
+            origin: "2026-11",
+            movedTo: "2026-11",
+            commissions: [{ id: "c_t", label: "Pela meta", to: "here" }],
+          }),
+          row(B, "Negócio B"),
+        ]),
+      })
+    );
+    expect(screen.getByText("De novembro/2026, só para a comissão")).toBeInTheDocument();
+    expect(screen.getByText("Comissão: neste mês")).toBeInTheDocument();
+    // Ele nunca foi de dezembro para o indicador: não é "levado para novembro".
+    expect(screen.queryByText(/conta em novembro\/2026, não neste mês/)).toBeNull();
+    // Paga neste mês: o quanto vale continua à vista.
+    const linha = contaEm("De novembro").closest("tr") as HTMLElement;
+    expect(within(linha).getAllByRole("cell").at(-1)).toHaveTextContent("R$");
+    abrir("De novembro");
+    escolher(/^Devolver para novembro\/2026/);
+    fireEvent.click(aplicar());
+    await screen.findByRole("status");
+    expect(pedido()).toEqual([
+      { recordId: A, to: "2026-11", factorIds: [], commissionIds: ["c_t"] },
+    ]);
+  });
+
+  it("ajuste que está em outro indicador: diz em qual procurar", async () => {
+    await renderPanel(plano());
+    expect(
+      screen.getByText(/Os registros ajustados deste mês estão em Outbound/)
+    ).toBeInTheDocument();
+    escolher(/^Outbound/);
+    await waitFor(() =>
+      expect(screen.queryByText(/Os registros ajustados deste mês estão em/)).toBeNull()
+    );
+    await screen.findByText("Negócio A");
+  });
+
+  it("consulta que falhou depois de aplicar é dita com o que fazer", async () => {
+    vi.mocked(saveRecordRoutes).mockResolvedValue({
+      ok: true,
+      recalculated: ["2026-12"],
+      pending: [],
+      republish: [],
+      failed: ["2026-12"],
+    });
+    await renderPanel(plano());
+    abrir("Negócio A");
+    escolher(/^Não contar/);
+    fireEvent.click(aplicar());
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /parte dos registros não pôde ser lida.*Clique em Recalcular/
+    );
   });
 });
 
@@ -352,7 +561,9 @@ describe("trazer registro de outro mês", () => {
     expect(vi.mocked(saveRecordRoutes).mock.calls[0][0]).toMatchObject({
       year: 2026,
       month: 11,
-      changes: [{ recordId: B, to: "2026-12" }],
+      changes: [
+        { recordId: B, to: "2026-12", factorIds: ["f_v"], commissionIds: [] },
+      ],
     });
     escolher("Voltar para dezembro/2026");
     await waitFor(() =>

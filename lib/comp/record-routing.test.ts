@@ -1,3 +1,6 @@
+// Versão: 1.1 | Data: 22/12/2026
+// v1.1: a COMISSÃO com escolha própria — acompanha o indicador até alguém dizer
+// o contrário, e mudar um sem marcar o outro nunca arrasta o outro junto.
 // Versão: 1.0 | Data: 22/12/2026
 // Em que mês cada registro conta na Remuneração (record-routing.ts). O que está
 // pinado: o registro levado conta SÓ no destino (sai da janela de datas da
@@ -9,24 +12,32 @@ import { describe, expect, it } from "vitest";
 
 import { fakeSupabase, hasStep } from "@/tests/helpers/fake-supabase";
 
-import { parseCompEntryInputs, type CompEntryInputs } from "./model";
+import {
+  parseCompEntryInputs,
+  type CompCommissionBlock,
+  type CompEntryInputs,
+} from "./model";
 import {
   adjustedRecordIds,
   anyMonthPeriod,
   applyRouteChanges,
+  commissionRoute,
   factorRoute,
   loadRecordMoves,
   movesByMember,
   onlyRecordsFilter,
   recordMovesFromRows,
+  recordOrigins,
   routeIncludeIds,
   routeSkipIds,
+  routeTargetOf,
   rowCounts,
   sameRoute,
   skipRecordFilters,
   type MoveCarrierRow,
   type RecordMove,
   type RouteChange,
+  type RouteTarget,
 } from "./record-routing";
 
 const A = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -99,7 +110,13 @@ describe("loadRecordMoves", () => {
     expect(queries).toHaveLength(1);
     expect(hasStep(queries[0], "in", "plan_id", ["p1"])).toBe(true);
     expect(hasStep(queries[0], "in", "responsible_id", ["ana"])).toBe(true);
-    expect(hasStep(queries[0], "not", "inputs->>moved", "is", null)).toBe(true);
+    expect(
+      hasStep(
+        queries[0],
+        "or",
+        "inputs->>moved.not.is.null,inputs->>commissionRoutes.not.is.null"
+      )
+    ).toBe(true);
     // Sem recorte de mês: é o destino que precisa saber o que veio.
     expect(queries[0].steps.some((s) => String(s.args[0]).startsWith("period_"))).toBe(false);
   });
@@ -245,15 +262,19 @@ describe("applyRouteChanges", () => {
   const run = (args: {
     ym: string;
     entries?: Record<string, CompEntryInputs>;
-    changes: RouteChange[];
+    changes: Pick<RouteChange, "recordId" | "to">[];
     scope?: string[];
   }) => {
     const out = applyRouteChanges({
       factorIds: ["f_v", "f_o"],
-      scope: args.scope ?? ["f_v"],
+      commissions: [],
       ym: args.ym,
       entries: Object.entries(args.entries ?? {}).map(([ym, i]) => ({ ym, inputs: i })),
-      changes: args.changes,
+      changes: args.changes.map((c) => ({
+        ...c,
+        factorIds: args.scope ?? ["f_v"],
+        commissionIds: [],
+      })),
     });
     return { gravados: Object.fromEntries(out.inputsByMonth), affected: out.affected };
   };
@@ -358,7 +379,7 @@ describe("applyRouteChanges", () => {
   });
 
   it("escopo: só o indicador escolhido, ou todos", () => {
-    const changes: RouteChange[] = [{ recordId: A, to: DEZ }];
+    const changes = [{ recordId: A, to: DEZ }];
     const so = run({ ym: NOV, changes });
     expect(so.gravados[NOV].moved).toEqual({ f_v: { [A]: DEZ } });
     const todos = run({ ym: NOV, changes, scope: ["f_v", "f_o"] });
@@ -409,7 +430,7 @@ describe("applyRouteChanges", () => {
   it("duas escolhas para o mesmo registro viram uma (a mais recente manda)", () => {
     const out = applyRouteChanges({
       factorIds: ["f_v"],
-      scope: ["f_v"],
+      commissions: [],
       ym: DEZ,
       entries: [
         {
@@ -423,11 +444,327 @@ describe("applyRouteChanges", () => {
           updatedAt: "2026-12-01T00:00:00Z",
         },
       ],
-      changes: [{ recordId: A, to: JAN }],
+      changes: [{ recordId: A, to: JAN, factorIds: ["f_v"], commissionIds: [] }],
     });
     const gravados = Object.fromEntries(out.inputsByMonth);
     expect(gravados["2026-10"]).toEqual(inputs());
     expect(gravados[NOV].moved).toEqual({ f_v: { [A]: JAN } });
     expect(out.affected).toEqual([DEZ, JAN]);
+  });
+});
+
+// ============ Comissão com escolha própria ============
+
+/** % sobre Vendas, com a faixa saindo do atingimento de Vendas. */
+const SOBRE_VENDAS: CompCommissionBlock = {
+  id: "c_v",
+  triggerFactorId: "f_v",
+  basisKind: "factor",
+  basisFactorId: "f_v",
+  tierBy: "attainment",
+  kind: "pct",
+  tiers: [{ fromPct: 0, ratePct: 10 }],
+};
+/** % sobre Outbound, com a faixa saindo do realizado de Outbound. */
+const SOBRE_OUTBOUND: CompCommissionBlock = {
+  ...SOBRE_VENDAS,
+  id: "c_o",
+  triggerFactorId: "f_o",
+  basisFactorId: "f_o",
+  tierBy: "realized",
+};
+/** Valor fixo pelo atingimento de Vendas: não conta registro nenhum. */
+const FIXO: CompCommissionBlock = {
+  id: "c_fixo",
+  triggerFactorId: "f_v",
+  basisKind: "base",
+  tierBy: "attainment",
+  kind: "flat",
+  tiers: [{ fromPct: 100, amount: 500 }],
+};
+
+describe("rota de uma comissão", () => {
+  const route = (moves: RecordMove[], ym: string, base = moves) => {
+    const factor = factorRoute({
+      inputs: null,
+      moves: base,
+      factorId: "f_v",
+      ym,
+    });
+    return {
+      factor,
+      commission: commissionRoute({ moves, commissionId: "c_v", base: factor, ym }),
+    };
+  };
+  const own = (to: string, over: Partial<RecordMove> = {}): RecordMove => ({
+    planId: "p1",
+    memberId: "ana",
+    commissionId: "c_v",
+    recordId: A,
+    from: NOV,
+    to,
+    ...over,
+  });
+
+  it("sem escolha própria é a MESMA rota do indicador (nenhuma consulta a mais)", () => {
+    const { factor, commission } = route([move(), own(JAN, { commissionId: "c_o" })], DEZ);
+    expect(commission).toBe(factor);
+    expect(sameRoute(factor, commission)).toBe(true);
+  });
+
+  it("paga em outro mês: sai da origem, entra no destino, e o indicador não se mexe", () => {
+    const moves = [own(DEZ)];
+    expect(routeSkipIds(route(moves, NOV).commission)).toEqual([A]);
+    expect(routeIncludeIds(route(moves, DEZ).commission)).toEqual([A]);
+    for (const ym of [NOV, DEZ]) {
+      expect(routeSkipIds(route(moves, ym).factor)).toEqual([]);
+      expect(routeIncludeIds(route(moves, ym).factor)).toEqual([]);
+    }
+  });
+
+  it("'não conta' vale em todo mês, não só na origem", () => {
+    // Se a data do registro for corrigida, ele não pode voltar a ser pago.
+    for (const ym of [NOV, DEZ]) {
+      const { commission } = route([own("none")], ym);
+      expect(routeSkipIds(commission)).toEqual([A]);
+      expect(routeIncludeIds(commission)).toEqual([]);
+    }
+  });
+
+  it("fixada na origem: ignora o que o indicador fez com o registro", () => {
+    const moves = [move({ from: NOV, to: DEZ }), own(NOV)];
+    expect(routeSkipIds(route(moves, NOV).commission)).toEqual([]);
+    expect(routeIncludeIds(route(moves, DEZ).commission)).toEqual([]);
+    expect(routeSkipIds(route(moves, DEZ).commission)).toEqual([]);
+  });
+
+  it("os outros registros do indicador continuam valendo para ela", () => {
+    const moves = [own("none"), move({ recordId: B, from: NOV, to: DEZ })];
+    const { commission } = route(moves, DEZ);
+    expect(routeIncludeIds(commission)).toEqual([B]);
+    expect(new Set(routeSkipIds(commission))).toEqual(new Set([A, B]));
+  });
+});
+
+describe("escolhas da comissão gravadas nos lançamentos", () => {
+  it("vêm junto das do indicador, com o próprio mês valendo como escolha", () => {
+    expect(
+      recordMovesFromRows([
+        carrier({
+          inputs: {
+            moved: { f_v: { [B]: DEZ } },
+            commissionRoutes: { c_v: { [A]: "none", [B]: NOV, [C]: DEZ } },
+            excluded: { f_v: [C], f_o: [A] },
+          },
+        }),
+      ])
+    ).toEqual([
+      move({ recordId: B }),
+      expect.objectContaining({ commissionId: "c_v", recordId: A, to: "none", notCounted: ["f_o"] }),
+      { planId: "p1", memberId: "ana", commissionId: "c_v", recordId: B, from: NOV, to: NOV },
+      // Visto do destino, é o que diz que o indicador não o conta nem na origem.
+      expect.objectContaining({ commissionId: "c_v", recordId: C, to: DEZ, notCounted: ["f_v"] }),
+    ]);
+  });
+
+  it("entram no número de ajustes do mês quando se pergunta por comissões", () => {
+    const moves = recordMovesFromRows([
+      carrier({ inputs: { commissionRoutes: { c_v: { [A]: DEZ, [B]: "none" } } } }),
+    ]);
+    const base = { inputs: null, moves, factorIds: ["f_v"] };
+    expect(adjustedRecordIds({ ...base, ym: NOV }).size).toBe(0);
+    expect(adjustedRecordIds({ ...base, ym: NOV, commissionIds: ["c_v"] }).size).toBe(2);
+    expect(adjustedRecordIds({ ...base, ym: DEZ, commissionIds: ["c_v"] }).size).toBe(1);
+    expect(adjustedRecordIds({ ...base, ym: NOV, commissionIds: ["c_o"] }).size).toBe(0);
+  });
+
+  it("onde o registro conta hoje, visto do destino", () => {
+    const moves = recordMovesFromRows([
+      carrier({
+        inputs: {
+          commissionRoutes: { c_v: { [A]: DEZ, [B]: DEZ } },
+          excluded: { f_v: [B] },
+        },
+      }),
+    ]);
+    const factor = factorRoute({ inputs: null, moves, factorId: "f_v", ym: DEZ });
+    const at = (recordId: string, commissionId?: string) =>
+      routeTargetOf({
+        route: commissionId
+          ? commissionRoute({ moves, commissionId, base: factor, ym: DEZ })
+          : factor,
+        recordId,
+        factorId: "f_v",
+        commissionId,
+        origin: recordOrigins(moves).get(recordId) ?? null,
+        moves,
+      });
+    expect([at(A), at(A, "c_v")]).toEqual([NOV, "here"]);
+    // Desmarcado na origem: o indicador não conta em mês nenhum.
+    expect([at(B), at(B, "c_v")]).toEqual(["none", "here"]);
+  });
+});
+
+describe("applyRouteChanges — indicador e comissão, cada um no seu", () => {
+  const run = (args: {
+    ym: string;
+    entries?: Record<string, CompEntryInputs>;
+    to: RouteTarget;
+    factorIds?: string[];
+    commissionIds?: string[];
+    commissions?: CompCommissionBlock[];
+  }) => {
+    const out = applyRouteChanges({
+      factorIds: ["f_v", "f_o"],
+      commissions: args.commissions ?? [SOBRE_VENDAS, SOBRE_OUTBOUND, FIXO],
+      ym: args.ym,
+      entries: Object.entries(args.entries ?? {}).map(([ym, i]) => ({ ym, inputs: i })),
+      changes: [
+        {
+          recordId: A,
+          to: args.to,
+          factorIds: args.factorIds ?? [],
+          commissionIds: args.commissionIds ?? [],
+        },
+      ],
+    });
+    return { gravados: Object.fromEntries(out.inputsByMonth), affected: out.affected };
+  };
+
+  it("só a comissão: o indicador não ganha escolha nenhuma", () => {
+    const { gravados, affected } = run({ ym: NOV, to: DEZ, commissionIds: ["c_v"] });
+    expect(gravados).toEqual({
+      [NOV]: inputs({ commissionRoutes: { c_v: { [A]: DEZ } } }),
+    });
+    expect(affected).toEqual([NOV, DEZ]);
+  });
+
+  it("não ser pago: guarda na origem e só ela muda", () => {
+    const { gravados, affected } = run({ ym: NOV, to: "none", commissionIds: ["c_o"] });
+    expect(gravados).toEqual({
+      [NOV]: inputs({ commissionRoutes: { c_o: { [A]: "none" } } }),
+    });
+    expect(affected).toEqual([NOV]);
+  });
+
+  it("só o indicador: a comissão que o acompanhava fica FIXADA onde estava", () => {
+    // Sem isso, tirar a venda da meta tiraria o pagamento junto, sem aviso.
+    const { gravados, affected } = run({ ym: NOV, to: DEZ, factorIds: ["f_v"] });
+    expect(gravados).toEqual({
+      [NOV]: inputs({
+        moved: { f_v: { [A]: DEZ } },
+        commissionRoutes: { c_v: { [A]: NOV } },
+      }),
+    });
+    expect(affected).toEqual([NOV, DEZ]);
+  });
+
+  it("os dois juntos: a comissão acompanha, sem escolha própria (como sempre foi)", () => {
+    for (const to of [DEZ, "none"] as const) {
+      const { gravados } = run({
+        ym: NOV,
+        to,
+        factorIds: ["f_v", "f_o"],
+        commissionIds: ["c_v", "c_o"],
+      });
+      expect(gravados[NOV].commissionRoutes).toBeUndefined();
+    }
+  });
+
+  it("comissão marcada que passa a bater com o indicador volta a acompanhá-lo", () => {
+    const { gravados, affected } = run({
+      ym: NOV,
+      entries: { [NOV]: inputs({ commissionRoutes: { c_v: { [A]: "none", [B]: DEZ } } }) },
+      to: "here",
+      commissionIds: ["c_v"],
+    });
+    expect(gravados).toEqual({
+      [NOV]: inputs({ commissionRoutes: { c_v: { [B]: DEZ } } }),
+    });
+    expect(affected).toEqual([NOV]);
+  });
+
+  it("comissão com escolha própria não se mexe quando só o indicador muda", () => {
+    const { gravados, affected } = run({
+      ym: NOV,
+      entries: { [NOV]: inputs({ commissionRoutes: { c_v: { [A]: JAN } } }) },
+      to: "none",
+      factorIds: ["f_v"],
+    });
+    expect(gravados[NOV]).toEqual(
+      inputs({ excluded: { f_v: [A] }, commissionRoutes: { c_v: { [A]: JAN } } })
+    );
+    expect(affected).toEqual([NOV]);
+  });
+
+  it("mudar no destino reescreve a escolha da ORIGEM, sem empilhar outra", () => {
+    const entries = {
+      [NOV]: inputs({ commissionRoutes: { c_v: { [A]: DEZ } } }),
+      [DEZ]: inputs(),
+    };
+    const jan = run({ ym: DEZ, entries, to: JAN, commissionIds: ["c_v"] });
+    expect(jan.gravados).toEqual({
+      [NOV]: inputs({ commissionRoutes: { c_v: { [A]: JAN } } }),
+    });
+    expect(jan.affected).toEqual([DEZ, JAN]);
+    // Devolver à origem é voltar a acompanhar o indicador.
+    const nov = run({ ym: DEZ, entries, to: NOV, commissionIds: ["c_v"] });
+    expect(nov.gravados).toEqual({ [NOV]: inputs() });
+    expect(nov.affected).toEqual([NOV, DEZ]);
+  });
+
+  it("trazido só pela comissão e depois também pelo indicador: a origem é a mesma", () => {
+    // O indicador nunca tinha escolha para ele; gravar em dezembro diria que a
+    // venda É de dezembro, e novembro continuaria contando com ela.
+    const { gravados, affected } = run({
+      ym: DEZ,
+      entries: { [NOV]: inputs({ commissionRoutes: { c_v: { [A]: DEZ } } }), [DEZ]: inputs() },
+      to: "here",
+      factorIds: ["f_v"],
+      commissionIds: ["c_v"],
+    });
+    expect(gravados).toEqual({ [NOV]: inputs({ moved: { f_v: { [A]: DEZ } } }) });
+    expect(affected).toEqual([NOV, DEZ]);
+  });
+
+  it("exclusão antiga do indicador sem marcar a comissão: ela segue sem pagar", () => {
+    const { gravados } = run({
+      ym: NOV,
+      entries: { [NOV]: inputs({ excluded: { f_o: [A] } }) },
+      to: "here",
+      factorIds: ["f_o"],
+    });
+    expect(gravados[NOV]).toEqual(inputs({ commissionRoutes: { c_o: { [A]: "none" } } }));
+  });
+
+  it("comissão que não conta registro (valor fixo pela meta) segue o indicador", () => {
+    const { gravados } = run({
+      ym: NOV,
+      to: "none",
+      factorIds: ["f_v"],
+      commissionIds: ["c_fixo"],
+      commissions: [FIXO],
+    });
+    expect(gravados[NOV]).toEqual(inputs({ excluded: { f_v: [A] } }));
+  });
+
+  it("faixa pelo realizado de OUTRO indicador: a escolha própria fica até os dois baterem", () => {
+    const mista: CompCommissionBlock = { ...SOBRE_VENDAS, triggerFactorId: "f_o", tierBy: "realized" };
+    const so = run({
+      ym: NOV,
+      to: "none",
+      factorIds: ["f_v"],
+      commissionIds: ["c_v"],
+      commissions: [mista],
+    });
+    expect(so.gravados[NOV].commissionRoutes).toEqual({ c_v: { [A]: "none" } });
+    const ambos = run({
+      ym: NOV,
+      to: "none",
+      factorIds: ["f_v", "f_o"],
+      commissionIds: ["c_v"],
+      commissions: [mista],
+    });
+    expect(ambos.gravados[NOV].commissionRoutes).toBeUndefined();
   });
 });

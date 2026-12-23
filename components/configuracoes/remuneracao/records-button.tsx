@@ -1,3 +1,5 @@
+// Versão: 1.1 | Data: 22/12/2026
+// v1.1 (22/12/2026): a frase diz também que dá para mudar só a comissão.
 // Versão: 1.0 | Data: 22/12/2026
 // v1.0 (22/12/2026): a porta de entrada da tela "Registros que contam", igual na
 // grade de Lançamentos e nos cartões da Visão geral. Existia só um ícone que
@@ -18,6 +20,7 @@ export function RecordsHint() {
         Todo registro conta por padrão. Para tirar um da conta ou fazer ele
         contar em outro mês, clique em{" "}
         <span className="text-foreground font-medium">Registros</span> na pessoa.
+        Dá para mudar só a comissão, sem mexer na meta.
       </span>
     </p>
   );

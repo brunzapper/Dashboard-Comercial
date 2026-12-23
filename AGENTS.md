@@ -1621,8 +1621,17 @@ This version has breaking changes — APIs, conventions, and file structure may 
   Falha ao ler os movimentos (`loadRecordMoves`, de QUALQUER mês do plano)
   ABORTA o recompute. Escrita SÓ por `saveRecordRoutes` → `saveRecordRouting`
   (`record-routing-save.ts`): recebe o DELTA, recalcula os meses AFETADOS que já
-  têm número e devolve `pending`/`republish` — a tela tem de dizê-los. Plano com
-  mais de um indicador PERGUNTA o alcance (nada pré-marcado). A listagem NÃO
+  têm número e devolve `pending`/`republish`/`failed` — a tela tem de dizê-los.
+  **Só na comissão (22/12/2026):** `inputs.commissionRoutes[blockId]`
+  (`{ id: "none" | "AAAA-MM" }`, na ORIGEM) faz UMA comissão contar diferente do
+  indicador; ausente = ela o ACOMPANHA (lançamento antigo intocado). Muda a base
+  dela e a faixa por `realized`, NUNCA o realizado, a meta ou a faixa por
+  `attainment`. O engine só consulta de novo quando a rota difere
+  (`commissionOriginKey`; falha em `commissionErrorKey`), `computeEntry` marca
+  `ownRecords` e mudar SÓ o indicador FIXA a comissão onde estava
+  (`applyRouteChanges`). A tela lista comissões e indicadores AFETADOS de fato
+  (`impact` do servidor), com as comissões marcadas e os indicadores não; não
+  volte ao "todos × só este" nem marque indicador por padrão. A listagem NÃO
   esconde quem não conta (é ela que permite desfazer): `rowCounts` decide Σ e
   contagem. Caminho à vista = `records-button.tsx` (grade e cards) — não volte a
   escondê-lo no hover.

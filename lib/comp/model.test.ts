@@ -1,3 +1,6 @@
+// Versão: 1.7 | Data: 22/12/2026
+// v1.7: comissão com escolha própria de registros — paga sobre a quantidade
+// dela sem mexer no realizado, na meta nem no atingimento.
 // Versão: 1.6 | Data: 22/12/2026
 // v1.6: inputs.moved (registro que conta em outro mês) — parse leniente. A regra
 // de quem conta em que mês é testada em record-routing.test.ts.
@@ -43,6 +46,7 @@ import {
   MAX_FACTOR_FILTERS,
   MAX_TOTAL_FORMULA_TOKENS,
   apuracaoRef,
+  commissionFactorIds,
   compFactorRef,
   compOperandCatalog,
   computeEntry,
@@ -1620,5 +1624,141 @@ describe("indicador DERIVADO (realizedFrom: indicators)", () => {
     ]);
     expect(derivedSourceFactorIds(cfg.factors[2])).toEqual(["f_tot", "f_out"]);
     expect(isDerivedFactor(cfg.factors[0])).toBe(false);
+  });
+});
+
+describe("comissão com escolha própria de registros", () => {
+  const A = "11111111-2222-4333-8444-555555555555";
+  const B = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+
+  it("inputs.commissionRoutes: parse leniente ('none' ou mês) e SOBREVIVE ao round-trip", () => {
+    const inputs = parseCompEntryInputs({
+      commissionRoutes: {
+        c1: { [A]: "none", [B]: "2026-12", lixo: "none" },
+        c2: { [A]: "talvez" },
+        c3: null,
+      },
+    });
+    expect(inputs.commissionRoutes).toEqual({ c1: { [A]: "none", [B]: "2026-12" } });
+    // Mesma armadilha do `moved`: a grade regrava os inputs PARSEADOS.
+    expect(
+      parseCompEntryInputs(JSON.parse(JSON.stringify(inputs))).commissionRoutes
+    ).toEqual(inputs.commissionRoutes);
+    expect("commissionRoutes" in parseCompEntryInputs({ commissionRoutes: {} })).toBe(false);
+  });
+
+  it("commissionFactorIds: a base e, com faixa pelo realizado, o que define a faixa", () => {
+    const de = (over: Partial<CompCommissionBlock>) => commissionFactorIds(commBlock(over));
+    const base = { basisKind: "factor" as const, basisFactorId: "f_b", triggerFactorId: "f_a" };
+    expect(de({ ...base, tierBy: "attainment" })).toEqual(["f_b"]);
+    expect(de({ ...base, tierBy: "realized" })).toEqual(["f_b", "f_a"]);
+    expect(de({ ...base, tierBy: "realized", triggerFactorId: "f_b" })).toEqual(["f_b"]);
+    // Valor fixo pela meta: nenhum registro a escolher separado.
+    expect(de({ ...base, kind: "flat", tierBy: "attainment" })).toEqual([]);
+    expect(de({ basisKind: "base", triggerFactorId: "f_a", tierBy: "attainment" })).toEqual([]);
+    expect(de({ basisKind: "base", triggerFactorId: "f_a", tierBy: "realized" })).toEqual(["f_a"]);
+  });
+
+  // O formato do plano real: Totais e Outbound de registros, "sem Outbound"
+  // derivado; uma comissão pela meta sobre o derivado, outra pelo Outbound.
+  const plano = (): CompPlanConfig => {
+    const cfg = makeConfig();
+    const [tot, out] = cfg.factors;
+    cfg.factors = [
+      { ...tot, id: "f_t", label: "Totais", weightPct: 0, money: true, defaultTarget: 1000 },
+      { ...out, id: "f_o", label: "Outbound", weightPct: 0, money: true },
+      {
+        ...tot,
+        id: "f_r",
+        label: "Sem Outbound",
+        weightPct: 0,
+        money: true,
+        realizedFrom: "indicators",
+        formula: f(ref("comp:f:f_t:realizado"), op("-"), ref("comp:f:f_o:realizado")),
+      },
+    ];
+    delete cfg.totalFormula;
+    cfg.commissions = [
+      commBlock({
+        id: "c_tab",
+        label: "Pela meta",
+        triggerFactorId: "f_t",
+        basisKind: "factor",
+        basisFactorId: "f_r",
+        tierBy: "attainment",
+        kind: "pct",
+        tiers: [
+          { fromPct: 50, ratePct: 10 },
+          { fromPct: 100, ratePct: 20 },
+        ],
+      }),
+      commBlock({
+        id: "c_out",
+        label: "Outbound",
+        triggerFactorId: "f_o",
+        basisKind: "factor",
+        basisFactorId: "f_o",
+        tierBy: "realized",
+        kind: "pct",
+        tiers: [
+          { fromPct: 1, ratePct: 50 },
+          { fromPct: 500, ratePct: 60 },
+        ],
+      }),
+    ];
+    return cfg;
+  };
+  const conta = (realized: Record<string, number | null>, inputs = emptyInputs()) => {
+    const cfg = plano();
+    const bd = computeEntry(cfg, 0, inputs, realized, {}, null);
+    const [tab, out] = bd.commissionBlocks;
+    return { bd, tab, out };
+  };
+
+  it("sem escolha própria nada muda, e nada diz o contrário", () => {
+    const { tab, out, bd } = conta({ f_t: 1000, f_o: 300 });
+    expect([tab.basis, tab.value, out.basis, out.value]).toEqual([700, 140, 300, 150]);
+    expect("ownRecords" in tab).toBe(false);
+    expect(bd.commission?.value).toBe(290);
+  });
+
+  it("tirar uma venda só da comissão: paga menos, com a mesma meta batida", () => {
+    // Venda de 200 fora da comissão "pela meta": realizado e faixa intactos.
+    const { bd, tab } = conta({
+      f_t: 1000,
+      f_o: 300,
+      "com:c_tab:f_r@f_t": 800,
+      "com:c_tab:f_r@f_o": 300,
+    });
+    expect(bd.byFactor.f_t.realized).toBe(1000);
+    expect(bd.byFactor.f_t.attainmentPct).toBe(100);
+    expect(bd.byFactor.f_r.realized).toBe(700);
+    expect(tab).toMatchObject({ basis: 500, value: 100, triggerValue: 100, ownRecords: true });
+  });
+
+  it("faixa pelo realizado usa a quantidade DA COMISSÃO, não a do indicador", () => {
+    // Trazida para um mês em que o indicador está zerado: sem isto não haveria
+    // faixa e a venda não seria paga em mês nenhum.
+    const { out } = conta({ f_t: 0, f_o: 0, "com:c_out:f_o@f_o": 600 });
+    expect(out).toMatchObject({ basis: 600, triggerValue: 600, value: 360, ownRecords: true });
+  });
+
+  it("realizado digitado à mão vence a conta da comissão também", () => {
+    const manual = parseCompEntryInputs({ overrides: { factors: { f_o: { realized: 400 } } } });
+    const { out } = conta({ f_t: 1000, f_o: 300, "com:c_out:f_o@f_o": 100 }, manual);
+    expect(out.basis).toBe(400);
+    expect("ownRecords" in out).toBe(false);
+  });
+
+  it("consulta da comissão que falhou não vira o número do indicador", () => {
+    const { out } = conta({ f_t: 1000, f_o: 300, "com:c_out:f_o@f_o": null });
+    expect(out).toMatchObject({ basis: null, triggerValue: null, value: 0 });
+    const { tab } = conta({
+      f_t: 1000,
+      f_o: 300,
+      "com:c_tab:f_r@f_t": null,
+      "com:c_tab:f_r@f_o": 300,
+    });
+    expect(tab.basis).toBeNull();
   });
 });

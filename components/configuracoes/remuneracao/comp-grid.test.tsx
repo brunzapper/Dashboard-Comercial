@@ -23,7 +23,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CompDetailFactor } from "@/lib/comp/detail";
 import type { CompPlanConfig } from "@/lib/comp/model";
-import type { RecordMove } from "@/lib/comp/record-routing";
+import { recordMovesFromRows, type RecordMove } from "@/lib/comp/record-routing";
 import { saveEntryInputs } from "@/app/(app)/operacao/remuneracao/actions";
 
 import { CompGrid } from "./comp-grid";
@@ -38,8 +38,10 @@ vi.mock("@/app/(app)/operacao/remuneracao/detail-actions", () => ({
     memberLabel: "Ana",
     apuracaoShifted: false,
     apurado: "2026-08",
-    factors: [{ id: "reunioes", label: "Reuniões", adjusted: 0 }],
+    factors: [{ id: "reunioes", label: "Reuniões", adjusted: 0, tierOf: [] }],
     vigencia: null,
+    commissions: [],
+    impact: {},
     detail: {
       factorId: "reunioes",
       label: "Reuniões",
@@ -299,6 +301,58 @@ describe("CompGrid — caminho dos registros", () => {
     // Noutro mês, a escolha de julho→agosto não é ajuste nenhum.
     rerender(<CompGrid {...comAjuste} month={9} entries={[]} />);
     expect(botao()).toHaveTextContent(/^Registros$/);
+  });
+
+  it("conta também os mudados só na comissão, e avisa quando a leitura dela falhou", () => {
+    const props = gridProps();
+    const comBloco = {
+      ...config,
+      commissions: [
+        {
+          id: "c1",
+          label: "Por reunião",
+          triggerFactorId: "reunioes",
+          basisKind: "factor" as const,
+          basisFactorId: "reunioes",
+          tierBy: "realized" as const,
+          kind: "per_unit" as const,
+          tiers: [{ fromPct: 0, amount: 10 }],
+        },
+      ],
+    };
+    render(
+      <CompGrid
+        {...props}
+        config={comBloco}
+        plan={{ ...props.plan, config: comBloco }}
+        entries={[
+          {
+            ...props.entries[0],
+            inputs: { commissionRoutes: { c1: { [A]: "none" } } },
+            computed: {
+              ...props.entries[0].computed,
+              realized: { reunioes: 44, "com:c1:reunioes@reunioes": null },
+              errors: { "com:c1": "Comissão Por reunião: não deu para ler os registros." },
+            },
+          },
+        ]}
+        recordMoves={recordMovesFromRows([
+          {
+            plan_id: "p1",
+            responsible_id: "r1",
+            period_year: 2026,
+            period_month: 8,
+            inputs: { commissionRoutes: { c1: { [A]: "none" } } },
+          },
+        ])}
+      />
+    );
+    expect(
+      screen.getByRole("button", { name: /^Registros de Paulo Vitor Santos/ })
+    ).toHaveTextContent("1 ajuste");
+    expect(
+      screen.getByLabelText("Parte dos registros da comissão não pôde ser lida")
+    ).toBeInTheDocument();
   });
 
   it("o ícone do Realizado não depende de passar o mouse", () => {

@@ -1,3 +1,8 @@
+// Versão: 1.1 | Data: 22/12/2026
+// v1.1 (22/12/2026): cada escolha diz em quais indicadores e em quais comissões
+// vale (RouteChange.factorIds/commissionIds) — saíram o indicador único e o
+// "todos". E consulta que falha no recálculo vira aviso: a comissão que não
+// conseguiu ler os registros dela sairia R$ 0,00 sem ninguém saber por quê.
 // Versão: 1.0 | Data: 22/12/2026
 // v1.0 (22/12/2026): grava "em que mês cada registro conta" e recalcula SÓ o
 // que mudou — núcleo da action saveRecordRoutes (gates e sessão ficam lá, aqui
@@ -21,6 +26,7 @@ import {
 import {
   MAX_EXCLUDED_PER_FACTOR,
   MAX_MOVED_PER_FACTOR,
+  commissionFactorIds,
   isYearMonth,
   parseCompEntryInputs,
   planCoversMonth,
@@ -46,6 +52,8 @@ export interface SaveRoutesResult {
   saved?: boolean;
   recalculated?: string[];
   pending?: string[];
+  /** Recalculados com alguma consulta que falhou: o número pode estar menor. */
+  failed?: string[];
   republish?: string[];
 }
 
@@ -74,9 +82,6 @@ export async function saveRecordRouting(
     responsibleId: string;
     year: number;
     month: number;
-    factorId: string;
-    /** true = a escolha vale para todos os indicadores do plano. */
-    allFactors: boolean;
     changes: RouteChange[];
     orgId: string | null;
   }
@@ -84,15 +89,30 @@ export async function saveRecordRouting(
   const { plan, config } = input;
   const ym = ymKey(input.year, input.month);
   const factorIds = config.factors.map((f) => f.id);
-  if (!factorIds.includes(input.factorId))
-    return { ok: false, message: "Indicador não encontrado no plano." };
+  const commissions = config.commissions ?? [];
+  // Comissão que só depende da meta não tem registro a escolher separado.
+  const commissionIds = commissions
+    .filter((b) => commissionFactorIds(b).length > 0)
+    .map((b) => b.id);
+  const known = (ids: unknown, valid: string[]) =>
+    Array.isArray(ids) ? valid.filter((id) => ids.includes(id)) : [];
 
-  // Última escolha de cada registro; o que não tem forma de id/mês não entra.
+  // Última escolha de cada registro; o que não tem forma de id/mês, ou não vale
+  // para nada do plano, não entra.
   const byRecord = new Map<string, RouteChange>();
   for (const c of Array.isArray(input.changes) ? input.changes : []) {
     if (typeof c?.recordId !== "string" || !RECORD_ID_RE.test(c.recordId)) continue;
     if (c.to !== "here" && c.to !== "none" && !isYearMonth(c.to)) continue;
-    byRecord.set(c.recordId, { recordId: c.recordId, to: c.to === ym ? "here" : c.to });
+    const scope = {
+      factorIds: known(c.factorIds, factorIds),
+      commissionIds: known(c.commissionIds, commissionIds),
+    };
+    if (scope.factorIds.length + scope.commissionIds.length === 0) continue;
+    byRecord.set(c.recordId, {
+      recordId: c.recordId,
+      to: c.to === ym ? "here" : c.to,
+      ...scope,
+    });
   }
   const changes = [...byRecord.values()];
   if (changes.length === 0)
@@ -132,7 +152,7 @@ export async function saveRecordRouting(
 
   const { inputsByMonth, affected } = applyRouteChanges({
     factorIds,
-    scope: input.allFactors ? factorIds : [input.factorId],
+    commissions,
     ym,
     entries: [...rows].map(([key, r]) => ({
       ym: key,
@@ -153,13 +173,14 @@ export async function saveRecordRouting(
         message: `Dá para deixar de contar até ${MAX_EXCLUDED_PER_FACTOR} registros por indicador em cada mês.`,
       };
     if (
-      Object.values(inputs.moved ?? {}).some(
-        (m) => Object.keys(m).length > MAX_MOVED_PER_FACTOR
-      )
+      [
+        ...Object.values(inputs.moved ?? {}),
+        ...Object.values(inputs.commissionRoutes ?? {}),
+      ].some((m) => Object.keys(m).length > MAX_MOVED_PER_FACTOR)
     )
       return {
         ok: false,
-        message: `Dá para levar até ${MAX_MOVED_PER_FACTOR} registros por indicador para outro mês.`,
+        message: `Dá para mudar até ${MAX_MOVED_PER_FACTOR} registros por indicador ou comissão em cada mês.`,
       };
   }
 
@@ -194,6 +215,7 @@ export async function saveRecordRouting(
   // seria decidir por quem fecha a folha.
   const recalculated: string[] = [];
   const pending: string[] = [];
+  const failed: string[] = [];
   for (const key of [ym, ...affected.filter((m) => m !== ym)]) {
     if (key !== ym && !rows.get(key)?.computed) {
       pending.push(key);
@@ -218,12 +240,14 @@ export async function saveRecordRouting(
       };
     }
     recalculated.push(key);
+    if (res.queryErrors) failed.push(key);
   }
 
   return {
     ok: true,
     recalculated,
     pending,
+    ...(failed.length > 0 ? { failed } : {}),
     republish: affected.filter((m) => rows.get(m)?.published_at != null),
   };
 }

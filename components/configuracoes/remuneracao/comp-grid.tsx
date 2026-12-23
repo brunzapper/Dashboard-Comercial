@@ -1,3 +1,6 @@
+// Versão: 2.1 | Data: 22/12/2026 (v2.1: o número de ajustes conta também os
+// registros mudados só na COMISSÃO, e a célula dela avisa quando parte dos
+// registros não pôde ser lida)
 // Versão: 2.0 | Data: 22/12/2026 (v2.0: o caminho dos REGISTROS fica à vista —
 // botão "Registros" ao lado de cada pessoa (com quantos fogem do padrão) e a
 // frase que o explica acima da tabela; o ícone do Realizado deixou de aparecer
@@ -87,6 +90,7 @@ import {
   fmtNumBR as fmtNum,
 } from "@/lib/comp/commission-label";
 import {
+  commissionErrorKey,
   computeEntry,
   explicitMemberIds,
   parseCompEntryInputs,
@@ -215,6 +219,7 @@ export function CompGrid(props: CompGridProps) {
   const adjustedByMember = useMemo(() => {
     const moves = movesByMember(props.recordMoves);
     const factorIds = props.config.factors.map((f) => f.id);
+    const commissionIds = (props.config.commissions ?? []).map((b) => b.id);
     const ym = ymKey(props.year, props.month);
     return new Map(
       members.map((m) => [
@@ -224,6 +229,7 @@ export function CompGrid(props: CompGridProps) {
           moves: moves.get(m.id) ?? [],
           ym,
           factorIds,
+          commissionIds,
         }).size,
       ])
     );
@@ -608,6 +614,9 @@ function GridRow(props: {
     props.member.id,
     props.targetRates
   );
+  const commissionErrors = (config.commissions ?? []).flatMap(
+    (b) => computed?.errors?.[commissionErrorKey(b.id)] ?? []
+  );
 
   const setOverride = (
     factorId: string,
@@ -710,6 +719,23 @@ function GridRow(props: {
                 commission={breakdown.commission}
               />
               {fmtMoney(breakdown.commission.value)}
+              {/* Sem o aviso, a comissão cuja leitura falhou passaria por zero. */}
+              {commissionErrors.length > 0 ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span
+                      className="text-destructive"
+                      aria-label="Parte dos registros da comissão não pôde ser lida"
+                    >
+                      <CircleAlert className="size-3.5" />
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {commissionErrors.join(" ")} Clique em Recalcular para tentar
+                    de novo.
+                  </TooltipContent>
+                </Tooltip>
+              ) : null}
             </span>
           }
           overridden={breakdown.commission.overridden}
