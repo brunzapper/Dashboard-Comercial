@@ -864,6 +864,39 @@ describe("loadFactorRecords", () => {
         expect(out.warnings).toEqual([]);
       });
 
+      it("adicional: a linha diz que é à parte e o Vale usa a taxa dele", async () => {
+        const plan = planOwn([{ from: 7, ids: { [uid(9)]: "2026-08" } }]);
+        const comExtra = (extra: object): DetailPlan => ({
+          ...plan,
+          movesByMember: new Map([
+            [M1, plan.movesByMember.get(M1)!.map((m) => ({ ...m, extra }))],
+          ]),
+        });
+        const propria = (await loadOwn(comExtra({ rate: 50 }))).operands[0].rows[0];
+        expect(propria.commissions).toEqual([
+          { id: "c_v", label: "% sobre Vendas", to: "here", extra: true },
+        ]);
+        expect(propria.contribution).toBe(50);
+        // Sem taxa própria vale a da faixa do mês, como os outros.
+        expect((await loadOwn(comExtra({}))).operands[0].rows[0].contribution).toBe(10);
+      });
+
+      it("adicional no próprio mês: o destino é o do indicador, mas a linha avisa", async () => {
+        const plan = planOwn([{ from: 8, ids: { [uid(1)]: "2026-08" } }]);
+        const out = await loadOwn({
+          ...plan,
+          movesByMember: new Map([
+            [M1, plan.movesByMember.get(M1)!.map((m) => ({ ...m, extra: { reason: "x" } }))],
+          ]),
+        });
+        const op = out.operands[0];
+        expect(op.rows[1].commissions).toEqual([
+          { id: "c_v", label: "% sobre Vendas", to: "here", extra: true },
+        ]);
+        // Para o indicador nada mudou.
+        expect(op.listedSum).toBe(300);
+      });
+
       it("trazida que o indicador já não contava na origem: 'não conta', nunca 'conta em julho'", async () => {
         const out = await loadOwn(
           planOwn([{ from: 7, ids: { [uid(9)]: "2026-08" }, excluded: [uid(9)] }])
@@ -935,14 +968,26 @@ describe("loadFactorRecords", () => {
         };
         const res = await open("f_v");
         expect(res.impact).toEqual({
-          [uid(0)]: { factors: { f_v: "here", f_o: "here" }, commissions: { c_v: "2026-09" } },
-          [uid(1)]: { factors: { f_v: "here", f_d: "here" }, commissions: { c_tab: "here" } },
-          [uid(2)]: { factors: { f_v: "here", f_d: "here" }, commissions: { c_tab: "here" } },
+          [uid(0)]: {
+            factors: { f_v: "here", f_o: "here" },
+            commissions: { c_v: "2026-09" },
+            extras: { c_v: null },
+          },
+          [uid(1)]: {
+            factors: { f_v: "here", f_d: "here" },
+            commissions: { c_tab: "here" },
+            extras: { c_tab: null },
+          },
+          [uid(2)]: {
+            factors: { f_v: "here", f_d: "here" },
+            commissions: { c_tab: "here" },
+            extras: { c_tab: null },
+          },
         });
         // Fixo pela meta não conta registro: não é opção.
         expect(res.commissions).toEqual([
-          { id: "c_tab", label: "Pela meta" },
-          { id: "c_v", label: "Outbound" },
+          { id: "c_tab", label: "Pela meta", extra: { kind: "pct", rate: null } },
+          { id: "c_v", label: "Outbound", extra: { kind: "pct", rate: null } },
         ]);
         expect(res.factors).toEqual([
           { id: "f_v", label: "Vendas", adjusted: 0, tierOf: ["Pela meta", "Fixo"] },

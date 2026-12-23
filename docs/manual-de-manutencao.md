@@ -1,4 +1,6 @@
-<!-- Versão: 1.50 | Data: 22/12/2026 -->
+<!-- Versão: 1.51 | Data: 22/12/2026 -->
+<!-- v1.51 (22/12/2026): §4.7 — Remuneração: pagar um registro como adicional da
+     comissão, com conta e motivo próprios perto do bônus. -->
 <!-- v1.50 (22/12/2026): §4.7 — Remuneração: a escolha pode valer só para a
      comissão, sem mexer na meta nem nos indicadores. -->
 <!-- v1.49 (22/12/2026): §4.7 — Remuneração: registro que não deve contar no
@@ -794,6 +796,22 @@ normal, escolha de novo o mês do registro: aí tudo vem marcado.
 O caminho inverso (um registro de outro mês que deve contar neste) é o botão
 **Trazer registro de outro mês**, na mesma tela: ele abre o mês anterior e já
 oferece o mês em que você estava.
+
+**Pagar um registro à parte, como adicional.** Use quando o valor não deve
+parecer mais uma venda do mês. Em "Conta em", escolha **Adicional da comissão em
+<mês>** (ou, com o mês já escolhido, marque **Pagar como adicional** no rodapé).
+Depois:
+
+- Escreva o **motivo**: ele aparece ao lado do valor na grade, no cartão da
+  pessoa, no PDF, no CSV e na planilha.
+- Deixe a **porcentagem** (ou o valor por unidade) vazia para usar a faixa que a
+  pessoa atingir no mês do pagamento, ou digite uma só para esse registro.
+
+O registro sai da conta padrão da comissão e vira uma linha "Adicional", logo
+antes do bônus, com o cálculo dele. O total soma os dois. Para voltar ao normal,
+escolha "Contar em <mês>" na linha do registro. A opção não aparece em comissão
+de valor fixo nem sobre a base variável, porque nelas o registro não tem um valor
+próprio para multiplicar.
 
 Depois de aplicar, a tela diz quais meses foram recalculados, quais ainda não
 têm cálculo (a escolha está guardada e entra no próximo Recalcular) e quais já

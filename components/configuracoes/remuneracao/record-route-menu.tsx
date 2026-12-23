@@ -1,3 +1,7 @@
+// Versão: 1.1 | Data: 22/12/2026
+// v1.1 (22/12/2026): "Adicional da comissão" — o registro é pago neste mês (ou no
+// mês para onde está sendo levado) à parte dos outros. As opções simples dizem
+// "junto com os outros"; escolher outro mês na grade mantém o que ele já era.
 // Versão: 1.0 | Data: 22/12/2026
 // v1.0 (22/12/2026): "Conta em" — onde um registro conta na Remuneração: no mês
 // da tela, em nenhum ou em outro mês. Só escolhe (rascunho); quem grava e
@@ -15,7 +19,11 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { detailMonthText } from "@/lib/comp/commission-label";
+import {
+  ROUTE_EXTRA_CHOICE,
+  ROUTE_EXTRA_CHOICE_HINT,
+  detailMonthText,
+} from "@/lib/comp/commission-label";
 import { ymKey } from "@/lib/comp/model";
 import type { RouteTarget } from "@/lib/comp/record-routing";
 import { monthKeyLabel } from "@/lib/date/month-labels";
@@ -70,16 +78,23 @@ export function RecordRouteMenu(props: {
   blockedReason: (year: number, month: number) => string | null;
   /** O limite de meses dito por extenso, abaixo da grade. */
   limitNote?: string | null;
-  onChange: (to: RouteTarget) => void;
+  /** Ele pode ser pago como adicional de alguma comissão? */
+  extraAllowed?: boolean;
+  /** Onde ele é pago como adicional hoje; null = em lugar nenhum. */
+  extraAt?: RouteTarget | null;
+  /** `extra` ausente = manter como ele é pago hoje (só o mês muda). */
+  onChange: (to: RouteTarget, extra?: boolean) => void;
 }) {
-  const { value, ym } = props;
+  const { value, ym, extraAt = null } = props;
   // Veio justamente do mês para onde se está levando: uma opção só basta.
   const returnTo = props.returnTo !== props.bringTo ? props.returnTo : null;
   const [open, setOpen] = useState(false);
-  const pick = (to: RouteTarget) => {
+  const pick = (to: RouteTarget, extra?: boolean) => {
     setOpen(false);
-    props.onChange(to === ym ? "here" : to);
+    props.onChange(to === ym ? "here" : to, extra);
   };
+  // O adicional é pago no mês que a pessoa veio completar, ou no da tela.
+  const extraTo = props.bringTo ?? "here";
   const marked = value && value !== "here" && value !== "none" ? value : ym;
   const text =
     value == null
@@ -89,13 +104,14 @@ export function RecordRouteMenu(props: {
         : value === "none"
           ? "Não conta"
           : monthKeyLabel(value);
+  const shown = props.changed && extraAt != null ? `${text}, adicional` : text;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={value == null ? props.ariaLabel : `${props.ariaLabel}: ${text}`}
+          aria-label={value == null ? props.ariaLabel : `${props.ariaLabel}: ${shown}`}
           disabled={props.disabled}
           className={cn(
             "hover:bg-accent inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs whitespace-nowrap disabled:pointer-events-none disabled:opacity-60",
@@ -104,17 +120,21 @@ export function RecordRouteMenu(props: {
             props.changed && "border-primary bg-primary/10 font-medium"
           )}
         >
-          {text}
+          {shown}
           <ChevronDown className="text-muted-foreground size-3.5" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 p-2">
+      <PopoverContent
+        align="start"
+        // Tela baixa: rola por dentro em vez de sair da tela.
+        className="max-h-(--radix-popover-content-available-height) w-72 overflow-y-auto p-2"
+      >
         {props.bringTo ? (
           <Choice
             label={`Contar em ${detailMonthText(props.bringTo)}`}
             hint="Leva para o mês que você estava vendo."
-            selected={value === props.bringTo}
-            onClick={() => pick(props.bringTo as string)}
+            selected={value === props.bringTo && extraAt == null}
+            onClick={() => pick(props.bringTo as string, false)}
           />
         ) : null}
         {returnTo ? (
@@ -122,7 +142,7 @@ export function RecordRouteMenu(props: {
             label={`Devolver para ${detailMonthText(returnTo)}`}
             hint="Volta a contar no mês de onde veio."
             selected={value === returnTo}
-            onClick={() => pick(returnTo)}
+            onClick={() => pick(returnTo, false)}
           />
         ) : null}
         <Choice
@@ -132,14 +152,22 @@ export function RecordRouteMenu(props: {
               ? "Entra na conta do mês em tela."
               : "O padrão: conta no próprio mês."
           }
-          selected={value === "here"}
-          onClick={() => pick("here")}
+          selected={value === "here" && extraAt !== "here"}
+          onClick={() => pick("here", false)}
         />
+        {props.extraAllowed ? (
+          <Choice
+            label={`${ROUTE_EXTRA_CHOICE} em ${detailMonthText(props.bringTo ?? ym)}`}
+            hint={ROUTE_EXTRA_CHOICE_HINT}
+            selected={extraAt === extraTo}
+            onClick={() => pick(extraTo, true)}
+          />
+        ) : null}
         <Choice
           label="Não contar"
           hint="Fica fora da conta. Dá para voltar atrás depois."
           selected={value === "none"}
-          onClick={() => pick("none")}
+          onClick={() => pick("none", false)}
         />
         <div className="mt-2 border-t px-2 pt-2">
           <p className="text-sm font-medium">Contar em outro mês</p>

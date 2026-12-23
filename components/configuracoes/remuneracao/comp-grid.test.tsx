@@ -42,6 +42,7 @@ vi.mock("@/app/(app)/operacao/remuneracao/detail-actions", () => ({
     vigencia: null,
     commissions: [],
     impact: {},
+    extras: [],
     detail: {
       factorId: "reunioes",
       label: "Reuniões",
@@ -132,7 +133,16 @@ const config: CompPlanConfig = {
   ],
 };
 
-function renderGrid() {
+const EXTRA = {
+  blockId: "premio",
+  recordId: "x",
+  title: "Hotel Serra Azul",
+  from: "2026-07",
+  amount: 2,
+  reason: "Confirmada em agosto",
+};
+
+function renderGrid(extras?: unknown[]) {
   return render(
     <CompGrid
       plan={{
@@ -156,6 +166,7 @@ function renderGrid() {
             v: 1,
             at: "2026-08-01T10:00:00Z",
             realized: { reunioes: 44 },
+            ...(extras ? { extras } : {}),
           },
           total: 550,
           mirror_record_id: null,
@@ -198,6 +209,34 @@ describe("CompGrid — memória de cálculo", () => {
     const detail = table!.querySelector("tbody td[colspan]");
     expect(detail).not.toBeNull();
     expect(Number(detail!.getAttribute("colspan"))).toBe(sum);
+  });
+
+  it("adicional: coluna própria ao lado do Bônus, com a conta e o motivo num clique", async () => {
+    renderGrid([EXTRA]);
+    const heads = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    expect(heads.indexOf("Bônus")).toBe(heads.indexOf("Adicional") + 1);
+    // Comissão segue só com a conta padrão; o total soma os dois.
+    expect(bodyText()).toContain("44 (Reuniões) × R$ 12,50 = R$ 550,00");
+    expect(bodyText()).toContain("R$ 575,00");
+    fireEvent.click(screen.getByTitle("Ver a conta e o motivo"));
+    const titulo = await screen.findByText("Adicionais da comissão");
+    const caixa = (titulo.parentElement?.textContent ?? "").replace(/\u00a0/g, " ");
+    expect(caixa).toContain("Hotel Serra Azul");
+    expect(caixa).toContain("2 × R$ 12,50 = R$ 25,00");
+    expect(caixa).toContain("Veio de julho/2026");
+    expect(caixa).toContain("Motivo: Confirmada em agosto");
+    // E a linha de detalhe segue cobrindo a tabela inteira.
+    const table = document.querySelector("table")!;
+    const sum = [...table.querySelectorAll("thead tr:first-child th")].reduce(
+      (a, th) => a + ((th as HTMLTableCellElement).colSpan || 1),
+      0
+    );
+    expect(Number(table.querySelector("tbody td[colspan]")!.getAttribute("colspan"))).toBe(sum);
+  });
+
+  it("sem adicional no mês, a coluna não existe", () => {
+    renderGrid();
+    expect(screen.queryByRole("columnheader", { name: "Adicional" })).toBeNull();
   });
 
   it("popover da Comissão abre com a mesma memória", async () => {
@@ -263,7 +302,7 @@ describe("CompGrid — caminho dos registros", () => {
     vi.mocked(loadCompFactorDetail).mockClear();
     renderGrid();
     expect(bodyText()).toContain("Todo registro conta por padrão.");
-    expect(bodyText()).toContain("contar em outro mês, clique em Registros");
+    expect(bodyText()).toContain("como adicional da comissão, clique em Registros");
     fireEvent.click(
       screen.getByRole("button", { name: "Registros de Paulo Vitor Santos" })
     );

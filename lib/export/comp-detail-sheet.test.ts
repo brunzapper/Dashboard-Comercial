@@ -55,6 +55,7 @@ import { COMP_SHEET_COLS } from "./comp-sheet";
 
 const OPTS = { monthLabel: "Agosto de 2026", overviewTabName: "Agosto 2026" };
 
+const SHEET_ONLY_EXTRA_TAG = "adicional da comissão, fora do subtotal";
 const norm = (s: string) => s.replace(/[  ]/g, " ");
 
 const operando = (
@@ -135,6 +136,7 @@ const membro = (over: Partial<CompDetailMember> = {}): CompDetailMember => ({
       planName: "Plano A",
       factors: [fator()],
       commissions: [],
+      extras: [],
       bonuses: [],
     },
   ],
@@ -152,6 +154,7 @@ const planoCom = (f: CompDetailFactor) => ({
   planName: "Plano A",
   factors: [f],
   commissions: [],
+  extras: [],
   bonuses: [],
 });
 
@@ -354,6 +357,7 @@ describe("compDetailSheets", () => {
               planName: "Plano A",
               factors: [fator({ commissions: [comissao] })],
               commissions: [comissao],
+              extras: [],
               bonuses: [],
             },
           ],
@@ -405,6 +409,7 @@ describe("compDetailSheets", () => {
               planName: "Plano A",
               factors: [fator({ commissions: [comissao] })],
               commissions: [],
+              extras: [],
               bonuses: [],
             },
           ],
@@ -577,6 +582,7 @@ describe("compDetailSheets", () => {
               planName: "Plano A",
               factors: [fator()],
               commissions: [],
+              extras: [],
               bonuses: [
                 { label: "Aceleração", amount: 200 },
                 { label: "", amount: 50 },
@@ -594,6 +600,79 @@ describe("compDetailSheets", () => {
     expect(sheet.kinds.lastIndexOf("bonus")).toBeLessThan(
       sheet.kinds.indexOf("memberTotal")
     );
+  });
+
+  it("adicional da comissão: linha própria antes dos bônus, com a conta e o motivo", () => {
+    const base = membro();
+    const [sheet] = compDetailSheets(
+      [
+        {
+          ...base,
+          plans: base.plans.map((p) => ({
+            ...p,
+            extras: [
+              {
+                blockId: "c",
+                blockLabel: "Outbound",
+                recordId: "r9",
+                title: "Hotel",
+                from: "2026-07",
+                amount: 100,
+                amountMoney: true,
+                kind: "pct" as const,
+                appliedRate: 50,
+                reason: "Atraso",
+                value: 50,
+              },
+            ],
+            bonuses: [{ label: "Aceleração", amount: 200 }],
+          })),
+        },
+      ],
+      OPTS
+    );
+    const linhas = kindsDe(sheet, "bonus");
+    expect(linhas.map((r) => [r[0], r[5]])).toEqual([
+      ["Adicional — Hotel", 50],
+      ["Bônus — Aceleração", 200],
+    ]);
+    expect(String(linhas[0][6])).toContain("Motivo: Atraso");
+  });
+
+  it("linha que está na lista só por ser adicional diz isso", () => {
+    const base = operando();
+    const [sheet] = compDetailSheets(
+      [
+        membro({
+          plans: [
+            {
+              ...membro().plans[0],
+              factors: [
+                fator({
+                  operands: [
+                    {
+                      ...base,
+                      rows: [
+                        {
+                          ...base.rows[0],
+                          movedTo: "2026-07",
+                          origin: "2026-07",
+                          commissions: [{ id: "c", label: "Outbound", to: "here", extra: true }],
+                        },
+                      ],
+                    },
+                  ],
+                }),
+              ],
+            },
+          ],
+        }),
+      ],
+      OPTS
+    );
+    const texto = JSON.stringify(sheet.rows);
+    expect(texto).toContain(SHEET_ONLY_EXTRA_TAG);
+    expect(texto).toContain("como adicional");
   });
 
   it("sem bônus, nenhuma linha `bonus` é emitida", () => {

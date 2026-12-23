@@ -1,3 +1,12 @@
+// Versão: 2.7 | Data: 22/12/2026
+// v2.7 (22/12/2026): ADICIONAL DA COMISSÃO (`inputs.commissionExtras`). Uma
+// venda trazida de outro mês entrava na base da comissão junto com as outras, e
+// quem lia o demonstrativo não via que ela era uma exceção. Marcado como
+// adicional, o registro sai da conta padrão do bloco (base e faixa) e vira uma
+// parcela própria: quantidade dele × a taxa da faixa do mês (ou uma digitada só
+// para ele), com o motivo. O engine mede cada um sozinho e guarda em
+// `computed.extras`; `computeEntry` faz a conta (`commissionExtras`) e a soma ao
+// total, ao lado do bônus. `overrides.commission` substitui só a conta padrão.
 // Versão: 2.6 | Data: 22/12/2026
 // v2.6 (22/12/2026): a COMISSÃO tem escolha própria de registros
 // (`inputs.commissionRoutes` — bloco → registro → "none" | "AAAA-MM"). Mudar o
@@ -149,6 +158,8 @@ export const MAX_COMMISSION_TIERS = 12; // por tabela (plano ou membro)
 export const MAX_COMMISSION_MEMBER_OVERRIDES = 400;
 export const MAX_COMMISSION_BLOCKS = 6;
 export const MAX_FACTOR_FILTERS = 12;
+/** Tamanho do motivo de um adicional: ele aparece inteiro na linha do valor. */
+export const MAX_EXTRA_REASON = 200;
 
 /**
  * Critério de CRÉDITO de um membro num fator (v1.8). Ausente = "próprio": o
@@ -433,6 +444,23 @@ export interface CompEntryInputs {
    * outra coisa". Registro ausente = a comissão acompanha o indicador.
    */
   commissionRoutes?: Record<string, Record<string, string>>;
+  /**
+   * Registros pagos como ADICIONAL de uma comissão (blockId → id do registro):
+   * fora da conta padrão do bloco, em linha própria. Sempre acompanhado do
+   * destino em `commissionRoutes` (é lá que está o mês em que ele é pago).
+   */
+  commissionExtras?: Record<string, Record<string, CompCommissionExtra>>;
+}
+
+/** O que se diz de um registro pago como adicional. */
+export interface CompCommissionExtra {
+  /** Por que ele é pago à parte — aparece ao lado do valor. */
+  reason?: string;
+  /**
+   * Porcentagem (ou R$ por unidade, conforme o bloco) só deste adicional.
+   * Ausente = a da faixa que a pessoa atingiu no mês em que ele é pago.
+   */
+  rate?: number;
 }
 
 /** Valor de `commissionRoutes` para "não é pago em mês nenhum". */
@@ -493,6 +521,23 @@ export interface CompComputedRaw {
   // Janela APURADA no recompute (mês de referência do realizado). Ausente em
   // snapshots legados — a UI deriva via apuracaoRef(config) como fallback.
   ref?: { year: number; month: number };
+  // Registros pagos como adicional neste mês, cada um já medido sozinho.
+  extras?: CompComputedExtra[];
+}
+
+/**
+ * Um adicional como o recompute o mediu. O motivo e a taxa vêm do lançamento de
+ * ORIGEM do registro (que pode ser de outro mês) e são copiados para cá: quem lê
+ * o mês em que ele é pago não tem o outro lançamento à mão.
+ */
+export interface CompComputedExtra extends CompCommissionExtra {
+  blockId: string;
+  recordId: string;
+  title: string;
+  /** "AAAA-MM" de onde ele veio, quando não é deste lançamento. */
+  from?: string;
+  /** Quanto ele soma no indicador que a comissão paga; null = não deu para ler. */
+  amount: number | null;
 }
 
 /** Detalhamento efetivo de um fator (derivado na leitura). */
@@ -548,6 +593,18 @@ export interface CompCommissionBreakdown {
   overridden: boolean;
 }
 
+/** Um adicional com a conta feita (derivado na leitura). */
+export interface CompCommissionExtraBreakdown extends CompComputedExtra {
+  /** Nome do bloco de comissão a que ele pertence. */
+  blockLabel: string;
+  kind: "pct" | "per_unit";
+  /** A quantidade é dinheiro? (indicador em R$) */
+  amountMoney: boolean;
+  /** Taxa usada: a dele ou a da faixa do mês; null = nenhuma das duas. */
+  appliedRate: number | null;
+  value: number;
+}
+
 /** Detalhamento efetivo da linha (responsável×mês). */
 export interface CompBreakdown {
   base: number;
@@ -557,6 +614,9 @@ export interface CompBreakdown {
   commissionBlocks: CompCommissionBlockBreakdown[];
   // null = plano sem comissão (a coluna/linha não existe na UI).
   commission: CompCommissionBreakdown | null;
+  // Registros pagos à parte da conta padrão da comissão; vazio = nenhum.
+  commissionExtras: CompCommissionExtraBreakdown[];
+  extrasTotal: number;
   bonusTotal: number;
   // null = fórmula livre presente com resultado inválido (div/0, ref ausente).
   total: number | null;
@@ -1044,7 +1104,35 @@ export function parseCompEntryInputs(raw: unknown): CompEntryInputs {
     }
     if (Object.keys(routes).length > 0) out.commissionRoutes = routes;
   }
+  if (isRecord(raw.commissionExtras)) {
+    const extras: Record<string, Record<string, CompCommissionExtra>> = {};
+    for (const [blockId, byRecord] of Object.entries(raw.commissionExtras)) {
+      if (blockId === "" || !isRecord(byRecord)) continue;
+      const clean = Object.entries(byRecord)
+        .flatMap(([id, v]) => {
+          const extra = parseCommissionExtra(v);
+          return UUID_RE.test(id) && extra ? [[id, extra] as const] : [];
+        })
+        .slice(0, MAX_MOVED_PER_FACTOR);
+      if (clean.length > 0) extras[blockId] = Object.fromEntries(clean);
+    }
+    if (Object.keys(extras).length > 0) out.commissionExtras = extras;
+  }
   return out;
+}
+
+/** Motivo e taxa de um adicional, limpos; null = não é um adicional. */
+export function parseCommissionExtra(raw: unknown): CompCommissionExtra | null {
+  if (!isRecord(raw)) return null;
+  const reason =
+    typeof raw.reason === "string"
+      ? raw.reason.replace(/\s+/g, " ").trim().slice(0, MAX_EXTRA_REASON)
+      : "";
+  const rate = finiteOrNull(raw.rate);
+  return {
+    ...(reason !== "" ? { reason } : {}),
+    ...(rate != null && rate >= 0 ? { rate } : {}),
+  };
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1165,6 +1253,17 @@ export function commissionFactorIds(b: CompCommissionBlock): string[] {
   return out;
 }
 
+/**
+ * Dá para pagar um registro à parte neste bloco? Só quando ele multiplica a
+ * quantidade de um indicador: valor fixo por faixa e % da base variável não têm
+ * "a parte deste registro" para separar.
+ */
+export function commissionTakesExtra(
+  b: Pick<CompCommissionBlock, "kind" | "basisKind" | "basisFactorId">
+): boolean {
+  return b.kind !== "flat" && b.basisKind === "factor" && Boolean(b.basisFactorId);
+}
+
 /** Nome do bloco para quem lê (o mesmo do demonstrativo). */
 export function commissionLabel(b: CompCommissionBlock, index: number): string {
   return b.label ?? `Comissão ${index + 1}`;
@@ -1273,7 +1372,7 @@ export function resolveDerivedRealized(
 }
 
 /** A conta de um derivado sobre o realizado que `seen` diz para cada origem. */
-function evaluateDerived(
+export function evaluateDerived(
   config: Pick<CompPlanConfig, "factors">,
   f: CompFactor,
   seen: (originId: string) => number | null
@@ -1351,7 +1450,9 @@ export function compOperandCatalog(config: CompPlanConfig): OperandRef[] {
  * tabela de faixas do membro — ausente, vale a do plano. `targetRates` (moeda
  * → R$/unidade no trimestre do mês) é resolvido pelos CALLERS (computeEntry é
  * puro); fator com targetCurrency e taxa ausente fica com atingimento null +
- * targetRateMissing — NUNCA converte 1:1.
+ * targetRateMissing — NUNCA converte 1:1. `extras` = computed.extras: quem lê
+ * o lançamento PRECISA passá-lo, senão o adicional some do total em silêncio
+ * (fiscalizado em model.test.ts).
  */
 export function computeEntry(
   config: CompPlanConfig,
@@ -1360,7 +1461,8 @@ export function computeEntry(
   realized: Record<string, number | null>,
   targets: Record<string, number | null>,
   memberId?: string | null,
-  targetRates?: Record<string, number | null>
+  targetRates?: Record<string, number | null>,
+  extras?: readonly CompComputedExtra[] | null
 ): CompBreakdown {
   const base =
     typeof baseAmount === "number" && Number.isFinite(baseAmount)
@@ -1521,6 +1623,35 @@ export function computeEntry(
   }
   const commissionValue = commission?.value ?? 0;
 
+  // Adicionais: cada registro com a própria conta. A taxa é a dele ou a da faixa
+  // que a conta padrão escolheu — ele nunca muda essa faixa, porque está fora
+  // da quantidade que a define.
+  const commissionExtras = (extras ?? []).flatMap(
+    (x): CompCommissionExtraBreakdown[] => {
+      const block = blocks.find((b) => b.id === x.blockId);
+      const cb = commissionBlocks.find((c) => c.blockId === x.blockId);
+      if (!block || !cb || !commissionTakesExtra(block)) return [];
+      const kind = block.kind === "per_unit" ? "per_unit" : "pct";
+      const appliedRate =
+        x.rate ?? (kind === "pct" ? cb.tier?.ratePct : cb.tier?.amount) ?? null;
+      return [
+        {
+          ...x,
+          blockLabel: cb.label,
+          kind,
+          amountMoney: factorById.get(block.basisFactorId ?? "")?.money ?? false,
+          appliedRate,
+          value: roundMoney(
+            ((x.amount ?? 0) * (appliedRate ?? 0)) / (kind === "pct" ? 100 : 1)
+          ),
+        },
+      ];
+    }
+  );
+  const extrasTotal = roundMoney(
+    commissionExtras.reduce((acc, x) => acc + x.value, 0)
+  );
+
   let totalComputed: number | null;
   let totalFromFormula = false;
   let totalFormulaError = false;
@@ -1533,7 +1664,10 @@ export function computeEntry(
     };
     // Sem soma automática no modo fórmula — a fórmula compõe explicitamente
     // (mesma semântica do comp:bonus); ref presente só com comissão ativa.
-    if (commission != null) ctx[COMP_COMMISSION_REF] = commission.value;
+    // O adicional entra junto: para a fórmula do plano ele também é comissão, e
+    // fora daqui sumiria do total sem ninguém ver.
+    if (commission != null)
+      ctx[COMP_COMMISSION_REF] = roundMoney(commission.value + extrasTotal);
     for (const f of config.factors) {
       const b = byFactor[f.id];
       ctx[compFactorRef(f.id, "realizado")] = b.realized;
@@ -1549,7 +1683,9 @@ export function computeEntry(
       totalFormulaError = true;
     }
   } else {
-    totalComputed = roundMoney(factorsTotal + commissionValue + bonusTotal);
+    totalComputed = roundMoney(
+      factorsTotal + commissionValue + extrasTotal + bonusTotal
+    );
   }
 
   const totalOverridden = inputs.overrides.total != null;
@@ -1560,6 +1696,8 @@ export function computeEntry(
     factorsTotal,
     commissionBlocks,
     commission,
+    commissionExtras,
+    extrasTotal,
     bonusTotal,
     total,
     totalOverridden,

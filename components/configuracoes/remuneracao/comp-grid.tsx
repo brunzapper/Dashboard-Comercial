@@ -1,3 +1,7 @@
+// Versão: 2.2 | Data: 22/12/2026
+// v2.2 (22/12/2026): coluna "Adicional" ao lado do Bônus — registros pagos à
+// parte da conta padrão da comissão, com a conta e o motivo num clique. Só existe
+// quando alguém do mês tem algum: plano sem adicional segue com a mesma grade.
 // Versão: 2.1 | Data: 22/12/2026 (v2.1: o número de ajustes conta também os
 // registros mudados só na COMISSÃO, e a célula dela avisa quando parte dos
 // registros não pôde ser lida)
@@ -83,6 +87,7 @@ import {
 import { notifyActionError } from "@/lib/feedback/notify";
 import { useBackgroundSave } from "@/lib/feedback/use-background-save";
 import {
+  ROUTE_EXTRA_HINT,
   commissionMemory,
   entryMemoryLines,
   factorPayoutFormula,
@@ -99,6 +104,7 @@ import {
   vigenciaLabel,
   ymKey,
   type CompBonus,
+  type CompBreakdown,
   type CompCommissionBlockBreakdown,
   type CompCommissionBreakdown,
   type CompComputedRaw,
@@ -124,6 +130,7 @@ import {
   type RecordMove,
 } from "@/lib/comp/record-routing";
 import { TargetRangePopover } from "./target-range-popover";
+import { CommissionExtraNote } from "./commission-extra";
 import {
   CompDetailPanel,
   type CompDetailTarget,
@@ -367,10 +374,15 @@ export function CompGrid(props: CompGridProps) {
   const columnsByFactor = new Map(
     props.config.factors.map((f) => [f.id, factorGridColumns(props.config, f)])
   );
+  const hasExtras = members.some((m) => {
+    const computed = entryByMember.get(m.id)?.computed as CompComputedRaw | null;
+    return (computed?.extras?.length ?? 0) > 0;
+  });
   const colCount =
     4 +
     [...columnsByFactor.values()].reduce((a, c) => a + c.length, 0) +
-    ((props.config.commissions?.length ?? 0) > 0 ? 1 : 0);
+    ((props.config.commissions?.length ?? 0) > 0 ? 1 : 0) +
+    (hasExtras ? 1 : 0);
 
   return (
     <div className="flex flex-col gap-3">
@@ -425,7 +437,7 @@ export function CompGrid(props: CompGridProps) {
 
       <div className="overflow-x-auto rounded-md border">
         {/* Colunas físicas do header acima: Responsável + Base + 4 por fator
-            + Comissão (se houver) + Bônus + Total — a linha de detalhe usa a
+            + Comissão (se houver) + Adicional (se houver) + Bônus + Total — a linha de detalhe usa a
             MESMA contagem no colSpan (pinado em comp-grid.test). */}
         <Table>
           <TableHeader>
@@ -462,6 +474,11 @@ export function CompGrid(props: CompGridProps) {
                   Comissão
                 </TableHead>
               ) : null}
+              {hasExtras ? (
+                <TableHead className="border-l text-right" title={ROUTE_EXTRA_HINT}>
+                  Adicional
+                </TableHead>
+              ) : null}
               <TableHead className="border-l text-right">Bônus</TableHead>
               <TableHead className="text-right">Total</TableHead>
             </TableRow>
@@ -477,6 +494,7 @@ export function CompGrid(props: CompGridProps) {
               {(props.config.commissions?.length ?? 0) > 0 ? (
                 <TableHead className="border-l" />
               ) : null}
+              {hasExtras ? <TableHead className="border-l" /> : null}
               <TableHead className="border-l" />
               <TableHead />
             </TableRow>
@@ -489,6 +507,7 @@ export function CompGrid(props: CompGridProps) {
                 config={props.config}
                 plan={props.plan}
                 colCount={colCount}
+                hasExtras={hasExtras}
                 columnsByFactor={columnsByFactor}
                 targetRates={props.targetRates}
                 adjusted={adjustedByMember.get(member.id) ?? 0}
@@ -590,6 +609,8 @@ function GridRow(props: {
   config: CompPlanConfig;
   plan: CompPlanClientRow;
   colCount: number;
+  /** A grade tem a coluna Adicional (alguém do mês tem algum). */
+  hasExtras: boolean;
   columnsByFactor: Map<string, FactorGridColumn[]>;
   targetRates: Record<string, number | null>;
   /** Registros que fogem do padrão neste mês. */
@@ -612,7 +633,8 @@ function GridRow(props: {
     computed?.realized ?? {},
     row?.targets ?? {},
     props.member.id,
-    props.targetRates
+    props.targetRates,
+    computed?.extras
   );
   const commissionErrors = (config.commissions ?? []).flatMap(
     (b) => computed?.errors?.[commissionErrorKey(b.id)] ?? []
@@ -748,6 +770,12 @@ function GridRow(props: {
           }}
           current={inputs.overrides.commission ?? null}
         />
+      ) : null}
+      {/* Adicional: parcela à parte da comissão; quem marca é o painel Registros. */}
+      {props.hasExtras ? (
+        <TableCell className="border-l text-right">
+          <ExtrasCell breakdown={breakdown} />
+        </TableCell>
       ) : null}
       {/* Bônus: popover com a lista. */}
       <TableCell className="border-l text-right">
@@ -1126,6 +1154,42 @@ function CommissionMemoryPopover(props: {
               calculado.
             </p>
           ) : null}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+// Adicionais da comissão: o valor, e num clique a conta e o motivo de cada um.
+function ExtrasCell(props: { breakdown: CompBreakdown }) {
+  const { commissionExtras, extrasTotal } = props.breakdown;
+  if (commissionExtras.length === 0) return "—";
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="tabular-nums underline-offset-2 hover:underline"
+          title="Ver a conta e o motivo"
+        >
+          {fmtMoney(extrasTotal)}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-96 p-3">
+        <div className="flex flex-col gap-3 text-left">
+          <p className="text-sm font-medium">Adicionais da comissão</p>
+          {commissionExtras.map((x) => (
+            <div key={`${x.blockId}:${x.recordId}`} className="text-sm">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-medium">{x.title}</span>
+                <span className="tabular-nums">{fmtMoney(x.value)}</span>
+              </div>
+              <CommissionExtraNote extra={x} />
+            </div>
+          ))}
+          <p className="text-muted-foreground border-t pt-2 text-xs">
+            Para mudar ou desfazer, abra Registros na linha da pessoa.
+          </p>
         </div>
       </PopoverContent>
     </Popover>

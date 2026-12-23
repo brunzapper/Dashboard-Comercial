@@ -1,3 +1,6 @@
+// Versão: 1.4 | Data: 22/12/2026
+// v1.4 (22/12/2026): cada ADICIONAL da comissão tem linha própria acima do
+// Bônus, com a conta, a origem e o motivo.
 // Versão: 1.3 | Data: 22/12/2026
 // v1.3 (22/12/2026): botão "Registros" no cabeçalho (com quantos fogem do
 // padrão) e Realizado com cara de link — os dois só com onOpenFactorDetail. As
@@ -38,6 +41,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import {
+  commissionExtraMemory,
   commissionMemory,
   entryMemoryLines,
   fmtMoneyBRL as fmtMoney,
@@ -52,6 +56,7 @@ import {
   type CompComputedRaw,
 } from "@/lib/comp/model";
 import { MONTH_LABELS } from "@/lib/date/month-labels";
+import { CommissionExtraNote } from "./commission-extra";
 import { RecordsButton } from "./records-button";
 import type {
   CompEntryClientRow,
@@ -143,7 +148,8 @@ export function CompPlanCard(props: {
     computed?.realized ?? {},
     props.targets,
     props.entry.responsible_id,
-    props.targetRates
+    props.targetRates,
+    computed?.extras
   );
   const memoryLines = entryMemoryLines(config, breakdown);
 
@@ -338,6 +344,17 @@ export function CompPlanCard(props: {
               {fmtMoney(breakdown.base)}
             </TableCell>
           </TableRow>
+          {breakdown.commissionExtras.map((x) => (
+            <TableRow key={`${x.blockId}:${x.recordId}`}>
+              <TableCell className="whitespace-normal">
+                {commissionExtraMemory(x).label}
+                <CommissionExtraNote extra={x} />
+              </TableCell>
+              <TableCell colSpan={4} className="text-right align-top tabular-nums">
+                {fmtMoney(x.value)}
+              </TableCell>
+            </TableRow>
+          ))}
           <TableRow>
             <TableCell className="text-muted-foreground">
               Bônus

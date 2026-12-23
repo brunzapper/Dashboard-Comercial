@@ -1,3 +1,6 @@
+// Versão: 1.2 | Data: 22/12/2026
+// v1.2 (22/12/2026): a escolha pode vir com `extra` (pagar como adicional da
+// comissão): motivo e taxa entram limpos, e taxa fora do limite é recusada.
 // Versão: 1.1 | Data: 22/12/2026
 // v1.1 (22/12/2026): cada escolha diz em quais indicadores e em quais comissões
 // vale (RouteChange.factorIds/commissionIds) — saíram o indicador único e o
@@ -28,12 +31,14 @@ import {
   MAX_MOVED_PER_FACTOR,
   commissionFactorIds,
   isYearMonth,
+  parseCommissionExtra,
   parseCompEntryInputs,
   planCoversMonth,
   vigenciaLabel,
   ymKey,
   type CompPlanConfig,
 } from "./model";
+import { MAX_ABS_VALUE, MAX_TIER_RATE_PCT } from "./plan-validate";
 import { applyRouteChanges, type RouteChange } from "./record-routing";
 
 const RECORD_ID_RE =
@@ -65,6 +70,24 @@ interface EntryRow {
   computed: unknown;
   published_at: string | null;
   updated_at: string | null;
+}
+
+/** Motivo e taxas de um adicional como vieram da tela, só com o que serve. */
+function cleanExtra(
+  raw: RouteChange["extra"],
+  commissionIds: string[]
+): RouteChange["extra"] {
+  if (raw == null || typeof raw !== "object") return undefined;
+  const { reason } = parseCommissionExtra({ reason: raw.reason }) ?? {};
+  const rates = Object.fromEntries(
+    commissionIds.flatMap((id) => {
+      const rate = raw.rates?.[id];
+      return typeof rate === "number" && Number.isFinite(rate)
+        ? [[id, rate] as const]
+        : [];
+    })
+  );
+  return { ...(reason ? { reason } : {}), rates };
 }
 
 const parts = (ym: string) => ({
@@ -108,10 +131,12 @@ export async function saveRecordRouting(
       commissionIds: known(c.commissionIds, commissionIds),
     };
     if (scope.factorIds.length + scope.commissionIds.length === 0) continue;
+    const extra = cleanExtra(c.extra, scope.commissionIds);
     byRecord.set(c.recordId, {
       recordId: c.recordId,
       to: c.to === ym ? "here" : c.to,
       ...scope,
+      ...(extra ? { extra } : {}),
     });
   }
   const changes = [...byRecord.values()];
@@ -122,6 +147,24 @@ export async function saveRecordRouting(
       ok: false,
       message: `Dá para mudar até ${MAX_ROUTE_CHANGES} registros de uma vez.`,
     };
+
+  // Mesmos limites das faixas do plano: a taxa do adicional entra na mesma conta.
+  for (const block of commissions) {
+    const pct = block.kind !== "per_unit";
+    const over = changes.some((c) => {
+      const rate = c.extra?.rates?.[block.id];
+      return (
+        rate != null && (rate < 0 || (pct ? rate > MAX_TIER_RATE_PCT : rate >= MAX_ABS_VALUE))
+      );
+    });
+    if (over)
+      return {
+        ok: false,
+        message: pct
+          ? `A porcentagem do adicional precisa ficar entre 0 e ${MAX_TIER_RATE_PCT}.`
+          : "O valor por unidade do adicional está fora do limite.",
+      };
+  }
 
   // Mês fora da vigência não tem lançamento deste plano: o registro sairia
   // daqui e não contaria em lugar nenhum.

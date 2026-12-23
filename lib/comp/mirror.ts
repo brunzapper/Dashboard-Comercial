@@ -1,3 +1,4 @@
+// Versão: 1.2 | Data: 22/12/2026 (v1.2: rem_comissao inclui os adicionais)
 // Versão: 1.1 | Data: 31/07/2026 (v1.1: campo rem_comissao — comissão por faixas)
 // Espelho da remuneração numa Base de registros (0112): "Publicar" materializa
 // 1 registro por responsável×mês numa base manual "Remuneração" para TODOS os
@@ -94,10 +95,12 @@ export function mirrorFormValues(opts: {
     custom__rem_base: String(roundMoney(breakdown.base)),
     custom__rem_bonus: String(roundMoney(breakdown.bonusTotal)),
     // Vazio quando o plano não tem comissão — nunca 0 fabricado.
+    // O adicional é comissão paga à parte: entra aqui, senão a base publicada não
+    // somaria o total do lançamento.
     custom__rem_comissao:
       breakdown.commission == null
         ? ""
-        : String(roundMoney(breakdown.commission.value)),
+        : String(roundMoney(breakdown.commission.value + breakdown.extrasTotal)),
     custom__rem_plano: opts.planName,
   };
   const att = mirrorAttainmentPct(opts.config, breakdown);

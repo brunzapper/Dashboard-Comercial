@@ -183,6 +183,38 @@ describe("compSheetReport", () => {
     expect(report.kinds[primeiraSecao - 2]).toBe("blank");
   });
 
+  it("adicional da comissão: linha própria antes do bônus, e o total fecha", () => {
+    const report = compSheetReport(
+      [
+        statement({
+          config: configA,
+          planName: "Plano A",
+          entry: {
+            ...entryA,
+            inputs: { bonuses: [{ id: "b", label: "Extra", amount: 10 }] },
+            computed: {
+              ...entryA.computed,
+              extras: [
+                { blockId: "premio", recordId: "x", title: "Hotel", amount: 2, reason: "Atraso" },
+              ],
+            },
+          },
+        }),
+      ],
+      OPTS
+    );
+    const linhas = rowsOf(report, "bonus");
+    expect(linhas.map((r) => [r[0], r[5]])).toEqual([
+      ["Adicional — Hotel", 25],
+      ["Bônus — Extra", 10],
+    ]);
+    expect(norm(String(linhas[0][6]))).toContain("2 × R$ 12,50 = R$ 25,00");
+    expect(String(linhas[0][6])).toContain("Motivo: Atraso");
+    const secao = rowOf(report, "section", "Ana")!;
+    expect(secao[5]).toBe(585);
+    expect(norm(String(secao[6]))).toContain("Comissão R$ 550,00 + Adicional R$ 25,00 + Bônus R$ 10,00");
+  });
+
   it("links: a linha da pessoa aponta p/ a aba de detalhe (nome determinístico)", () => {
     const report = compSheetReport(inputs(), OPTS);
     expect(report.links).toHaveLength(report.rows.length);

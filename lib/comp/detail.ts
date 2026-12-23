@@ -1,3 +1,9 @@
+// Versão: 1.17 | Data: 22/12/2026
+// v1.17 (22/12/2026): ADICIONAL DA COMISSÃO — a linha diz quando uma comissão a
+// paga à parte (`commissions[].extra`) e o "Vale" usa a taxa dele; a tela recebe
+// em quais comissões dá para fazer isso (`impact.extras`, com o motivo e a taxa
+// já gravados) e os adicionais do mês com a conta feita (`extras`, também na aba
+// da planilha).
 // Versão: 1.16 | Data: 22/12/2026
 // v1.16 (22/12/2026): a COMISSÃO pode contar registros diferentes dos do
 // indicador. Cada linha diz em quais comissões ela conta diferente
@@ -165,6 +171,7 @@ import {
   apuracaoRef,
   commissionFactorIds,
   commissionLabel,
+  commissionTakesExtra,
   explicitMemberIds,
   monthPeriod,
   derivedSourceFactorIds,
@@ -178,6 +185,8 @@ import {
   type CompBreakdown,
   type CompCommissionBlock,
   type CompCommissionBlockBreakdown,
+  type CompCommissionExtra,
+  type CompCommissionExtraBreakdown,
   type CompDetailGrouping,
   type CompFactorBreakdown,
   type CompFactor,
@@ -268,7 +277,16 @@ export interface CompDetailRecordRow {
    * Comissões em que ele conta DIFERENTE deste indicador ("here" = neste mês).
    * Vazio no caso comum, em que a comissão acompanha o indicador.
    */
-  commissions: { id: string; label: string; to: RouteTarget }[];
+  commissions: CompDetailRowCommission[];
+}
+
+/** Uma comissão que não conta o registro como o indicador conta. */
+export interface CompDetailRowCommission {
+  id: string;
+  label: string;
+  to: RouteTarget;
+  /** Pago como adicional, à parte dos outros registros. */
+  extra?: true;
 }
 
 /** Um degrau da escada de faixas, pronto para exibição. */
@@ -390,6 +408,8 @@ export interface CompDetailPlan {
    * justamente o documento onde se vai conferir. `[]` quando não há.
    */
   bonuses: { label: string; amount: number }[];
+  /** Adicionais da comissão, pelo mesmo motivo: entram no total do mês. */
+  extras: CompCommissionExtraBreakdown[];
 }
 
 export interface CompDetailMember {
@@ -874,6 +894,7 @@ interface ListRoutes {
   commissions: {
     id: string;
     label: string;
+    block: CompCommissionBlock;
     route: FactorRoute;
     /** Outro indicador também entra na conta dela: faltar num é normal. */
     shared: boolean;
@@ -900,9 +921,10 @@ function listRoutes(
         {
           id: block.id,
           label: commissionLabel(block, i),
+          block,
           route: commissionRoute({
             moves,
-            commissionId: block.id,
+            block,
             base: route,
             ym: ymKey(ctx.year, ctx.month),
           }),
@@ -934,9 +956,43 @@ function rowTargets(
   return {
     to,
     commissions: routes.commissions
-      .map((c) => ({ id: c.id, label: c.label, to: target(c.route, c.id) }))
-      .filter((c) => c.to !== to),
+      .map((c) => ({
+        id: c.id,
+        label: c.label,
+        to: target(c.route, c.id),
+        ...(savedExtra(routes.moves, c.block, recordId)
+          ? { extra: true as const }
+          : {}),
+      }))
+      .filter((c) => c.to !== to || c.extra),
   };
+}
+
+/** O adicional gravado para o registro nesta comissão, em qualquer mês. */
+function savedExtra(
+  moves: readonly RecordMove[],
+  block: CompCommissionBlock,
+  recordId: string
+): CompCommissionExtra | null {
+  if (!commissionTakesExtra(block)) return null;
+  return (
+    moves.find((m) => m.commissionId === block.id && m.recordId === recordId)
+      ?.extra ?? null
+  );
+}
+
+/** R$ por unidade de um adicional com taxa própria; null = vale a da faixa. */
+function extraUnit(routes: ListRoutes, recordId: string): UnitValue | null {
+  for (const { block, route } of routes.commissions) {
+    const rate = route.extras?.get(recordId)?.rate;
+    if (rate == null || block.basisFactorId !== routes.factorId) continue;
+    return {
+      perUnit: block.kind === "per_unit" ? rate : rate / 100,
+      kind: "commission",
+      blockId: block.id,
+    };
+  }
+  return null;
 }
 
 /**
@@ -1006,7 +1062,11 @@ function toDetailRow(
     ),
     stage: recordCellValue(record, "stage", ctx.allFields, labels),
     value: Number.isFinite(numeric) ? numeric : null,
-    contribution: rowContribution({ excluded, movedTo, commissions }, uv, numeric),
+    contribution: rowContribution(
+      { excluded, movedTo, commissions },
+      extraUnit(routes, record.id) ?? uv,
+      numeric
+    ),
     // recordColumnValue (não recordCellValue): resolve também `unified:` e
     // `match:`, que podem ser o campo do operando.
     valueText:
@@ -1646,7 +1706,7 @@ async function derivedRecords(
         ...r,
         value,
         valueText: "",
-        contribution: rowContribution(r, uv, value),
+        contribution: rowContribution(r, extraUnit(routes, r.id) ?? uv, value),
       };
     });
   if (rows.length === 0) return { operands: [], listedForCompare: null, warnings: [...warnings] };
@@ -1715,12 +1775,23 @@ export interface CompDetailFactorOption {
 export interface CompDetailCommissionOption {
   id: string;
   label: string;
+  /** Presente quando dá para pagar um registro à parte nela (adicional). */
+  extra?: {
+    kind: "pct" | "per_unit";
+    /** Taxa da faixa atingida neste mês; null = nenhuma. */
+    rate: number | null;
+  };
 }
 
 /** Situação de um registro em tudo de que ele participa no plano. */
 export interface CompDetailImpact {
   factors: Record<string, RouteTarget>;
   commissions: Record<string, RouteTarget>;
+  /**
+   * Comissões em que ele PODE ser pago como adicional; null = hoje conta junto
+   * com os outros. Chave ausente = ele não soma no que ela multiplica.
+   */
+  extras: Record<string, CompCommissionExtra | null>;
 }
 
 export type FactorDetailResult =
@@ -1741,6 +1812,8 @@ export type FactorDetailResult =
        * comissão de que ele participa. É a lista do que uma mudança afeta.
        */
       impact: Record<string, CompDetailImpact>;
+      /** Adicionais da pessoa neste mês, com a conta feita. */
+      extras: CompCommissionExtraBreakdown[];
       /** Meses que o plano cobre: fora deles o registro não tem onde contar. */
       vigencia: CompPlanVigencia | null;
     }
@@ -1828,12 +1901,17 @@ async function recordImpact(
     return Math.abs(net) >= 0.005;
   };
 
+  const moves = plan.movesByMember.get(memberId) ?? [];
   const routesOf = new Map(
     factors.map((f) => [f.id, listRoutes(ctx, plan, memberId, f.id)])
   );
   return Object.fromEntries(
     [...rows].map(([id, row]) => {
-      const impact: CompDetailImpact = { factors: {}, commissions: {} };
+      const impact: CompDetailImpact = {
+        factors: {},
+        commissions: {},
+        extras: {},
+      };
       const targets = new Map(
         factors
           .filter((f) => belongs(f, id))
@@ -1850,6 +1928,8 @@ async function recordImpact(
         if (t)
           impact.commissions[block.id] =
             t.commissions.find((c) => c.id === block.id)?.to ?? t.to;
+        if (commissionTakesExtra(block) && targets.has(block.basisFactorId ?? ""))
+          impact.extras[block.id] = savedExtra(moves, block, id);
       }
       return [id, impact];
     })
@@ -1899,8 +1979,9 @@ export async function loadFactorDetail(
     const here = impact[row.id];
     row.commissions = blocks.flatMap(({ block, label }) => {
       const to = here?.commissions[block.id];
-      return to != null && to !== here.factors[factor.id]
-        ? [{ id: block.id, label, to }]
+      const extra = here?.extras[block.id] != null;
+      return to != null && (extra || to !== here.factors[factor.id])
+        ? [{ id: block.id, label, to, ...(extra ? { extra: true as const } : {}) }]
         : [];
     });
   }
@@ -1933,7 +2014,25 @@ export async function loadFactorDetail(
     })),
     commissions: blocks
       .filter((b) => b.counts.length > 0)
-      .map((b) => ({ id: b.block.id, label: b.label })),
+      .map((b) => {
+        const { kind } = b.block;
+        const tier = derived?.breakdown.commissionBlocks.find(
+          (cb) => cb.blockId === b.block.id
+        )?.tier;
+        return {
+          id: b.block.id,
+          label: b.label,
+          ...(commissionTakesExtra(b.block)
+            ? {
+                extra:
+                  kind === "per_unit"
+                    ? { kind, rate: tier?.amount ?? null }
+                    : { kind: "pct" as const, rate: tier?.ratePct ?? null },
+              }
+            : {}),
+        };
+      }),
+    extras: derived?.breakdown.commissionExtras ?? [],
     impact,
     vigencia: plan.config.vigencia ?? null,
   };
@@ -2066,6 +2165,7 @@ export async function loadCompDetail(
           label: b.label,
           amount: b.amount,
         })),
+        extras: derived?.breakdown.commissionExtras ?? [],
       });
     }
     if (plans.length === 0) continue;

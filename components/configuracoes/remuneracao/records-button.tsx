@@ -1,3 +1,5 @@
+// Versão: 1.2 | Data: 22/12/2026
+// v1.2 (22/12/2026): a frase diz também que dá para pagar à parte (adicional).
 // Versão: 1.1 | Data: 22/12/2026
 // v1.1 (22/12/2026): a frase diz também que dá para mudar só a comissão.
 // Versão: 1.0 | Data: 22/12/2026
@@ -17,8 +19,8 @@ export function RecordsHint() {
     <p className="text-muted-foreground flex items-start gap-2 text-sm">
       <ListChecks className="mt-0.5 size-4 shrink-0" />
       <span>
-        Todo registro conta por padrão. Para tirar um da conta ou fazer ele
-        contar em outro mês, clique em{" "}
+        Todo registro conta por padrão. Para tirar um da conta, fazer ele contar
+        em outro mês ou pagá-lo à parte, como adicional da comissão, clique em{" "}
         <span className="text-foreground font-medium">Registros</span> na pessoa.
         Dá para mudar só a comissão, sem mexer na meta.
       </span>

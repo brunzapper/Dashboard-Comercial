@@ -1,3 +1,9 @@
+// Versão: 2.2 | Data: 22/12/2026
+// v2.2 (22/12/2026): ADICIONAL DA COMISSÃO. Um registro trazido de outro mês
+// parecia uma venda como as outras. "Conta em" ganhou "Adicional da comissão", e
+// o rodapé, a caixa que separa o registro da conta padrão, com o motivo e a taxa
+// só dele. Escolher de novo a mesma opção reabre os campos para corrigir. Os
+// adicionais do mês aparecem no resumo com a conta feita.
 // Versão: 2.1 | Data: 22/12/2026
 // v2.1 (22/12/2026): a escolha pode valer SÓ PARA A COMISSÃO. O rodapé trocou
 // "todos os indicadores × só este" por duas listas de marcar — comissões e
@@ -75,6 +81,7 @@ import {
 } from "@/components/ui/table";
 import {
   DETAIL_EMPTY_NOTE,
+  DETAIL_EXTRAS_TITLE,
   ROUTE_COMMISSIONS_HINT,
   ROUTE_COMMISSIONS_TITLE,
   ROUTE_FACTORS_HINT,
@@ -98,10 +105,12 @@ import {
   detailSumPartsNote,
   detailTargetNote,
   routeDraftNote,
+  routeExtraBlockedNote,
   routeIntroNote,
   routeItemCount,
   routeSavedNotes,
   routeScopeNotes,
+  type RouteItem,
 } from "@/lib/comp/commission-label";
 import type {
   CompDetailCommission,
@@ -111,7 +120,13 @@ import type {
   CompDetailRecordRow,
   FactorDetailResult,
 } from "@/lib/comp/detail";
-import { planCoversMonth, vigenciaLabel, ymKey } from "@/lib/comp/model";
+import {
+  planCoversMonth,
+  vigenciaLabel,
+  ymKey,
+  type CompCommissionExtra,
+  type CompCommissionExtraBreakdown,
+} from "@/lib/comp/model";
 import {
   rowCounts,
   type RouteChange,
@@ -121,6 +136,13 @@ import { addMonths, monthKeyLabel } from "@/lib/date/month-labels";
 import { notifyActionError } from "@/lib/feedback/notify";
 import { cn } from "@/lib/utils";
 
+import {
+  CommissionExtraNote,
+  ExtraFields,
+  parseExtraRate,
+  type ExtraForm,
+  type ExtraRateField,
+} from "./commission-extra";
 import { RecordRouteMenu } from "./record-route-menu";
 
 const PAGE_SIZE = 50;
@@ -144,8 +166,32 @@ export interface CompDetailPanelProps {
 type LoadedDetail = Extract<FactorDetailResult, { ok: true }>;
 
 /** Escolhas ainda não aplicadas: registro → onde passa a contar. */
-type RouteDraft = ReadonlyMap<string, RouteTarget>;
+type RouteDraft = ReadonlyMap<string, RouteItem>;
 const NO_DRAFT: RouteDraft = new Map();
+
+/** O registro pode ser pago como adicional de alguma comissão? */
+const takesExtra = (impact: CompDetailImpact | undefined) =>
+  Object.keys(impact?.extras ?? {}).length > 0;
+
+/** O mês em que ele já é pago como adicional (gravado); null = em nenhum. */
+function savedExtraAt(impact: CompDetailImpact | undefined): RouteTarget | null {
+  const block = Object.entries(impact?.extras ?? {}).find(([, x]) => x != null);
+  return block ? (impact?.commissions[block[0]] ?? null) : null;
+}
+
+/**
+ * O que a pessoa digitou nos campos do adicional. Campo que ninguém tocou fica
+ * ausente, e cada registro mantém o que já tinha gravado.
+ */
+interface ExtraTyped {
+  reason?: string;
+  rates?: Record<string, string>;
+}
+const NO_TYPED: ExtraTyped = {};
+
+/** O valor comum a todos; undefined = eles têm valores diferentes. */
+const common = <T,>(values: T[]): T | undefined =>
+  values.every((v) => v === values[0]) ? values[0] : undefined;
 
 /** Um item da pergunta "onde isso vale": uma comissão ou um indicador. */
 interface ScopeItem {
@@ -182,13 +228,22 @@ function scopeItems(
     options: { id: string; label: string; tierOf?: string[] }[],
   ): ScopeItem[] =>
     options.flatMap(({ id, label, tierOf = [] }) => {
-      const recordIds = [...draft].flatMap(([recordId, to]) => {
+      let suggested = kind === "commission";
+      const recordIds = [...draft].flatMap(([recordId, { to, extra }]) => {
         const impact = meta.impact[recordId];
         const now = (kind === "factor" ? impact?.factors : impact?.commissions)?.[id];
-        return now != null && now !== to ? [recordId] : [];
+        if (now == null) return [];
+        // undefined = aqui não há adicional; null = conta junto com os outros.
+        const saved = kind === "commission" ? impact?.extras[id] : undefined;
+        if (now !== to) return [recordId];
+        if (saved === undefined || (!extra && saved == null)) return [];
+        // Só corrigindo o motivo do que já é adicional em outra comissão: esta
+        // aparece para quem quiser, mas não vem marcada.
+        if (extra && saved == null && savedExtraAt(impact) != null) suggested = false;
+        return [recordId];
       });
       if (recordIds.length === 0) return [];
-      return [{ kind, id, label, recordIds, tierOf, suggested: false }];
+      return [{ kind, id, label, recordIds, tierOf, suggested }];
     });
   const commissions = build("commission", meta.commissions);
   const factors = build("factor", meta.factors);
@@ -199,9 +254,12 @@ function scopeItems(
       (id) => Object.keys(meta.impact[id]?.commissions ?? {}).length === 0,
     );
   // "Contar no mês dele" é desfazer: o normal é voltar em todo lugar.
-  const undoes = (id: string) => draft.get(id) === (origins.get(id) ?? "here");
+  const undoes = (id: string) => {
+    const item = draft.get(id);
+    return item?.to === (origins.get(id) ?? "here") && !item?.extra;
+  };
   return [
-    ...commissions.map((i) => ({ ...i, suggested: true })),
+    ...commissions,
     ...factors.map((i) => ({
       ...i,
       suggested: noChoice || i.recordIds.every(undoes),
@@ -253,8 +311,11 @@ function Note(props: { children: React.ReactNode }) {
   );
 }
 
-function Summary(props: { detail: CompDetailFactor }) {
-  const { detail } = props;
+function Summary(props: {
+  detail: CompDetailFactor;
+  extras: CompCommissionExtraBreakdown[];
+}) {
+  const { detail, extras } = props;
   const rows = detail.operands.flatMap((o) => o.rows);
   const listed = new Set(rows.map((r) => r.id)).size;
   const counted = new Set(rows.filter(rowCounts).map((r) => r.id)).size;
@@ -317,6 +378,21 @@ function Summary(props: { detail: CompDetailFactor }) {
             ))}
           </div>
         </details>
+      ) : null}
+      {/* Fora da conta acima, com a própria: é o que os separa das vendas. */}
+      {extras.length > 0 ? (
+        <div className="flex flex-col gap-2 border-t pt-2">
+          <h3 className="text-xs font-medium">{DETAIL_EXTRAS_TITLE}</h3>
+          {extras.map((x) => (
+            <div key={`${x.blockId}:${x.recordId}`}>
+              <div className="flex items-baseline justify-between gap-2 text-sm">
+                <span className="font-medium">{x.title}</span>
+                <span className="tabular-nums">{fmtMoneyBRL(x.value)}</span>
+              </div>
+              <CommissionExtraNote extra={x} />
+            </div>
+          ))}
+        </div>
       ) : null}
     </div>
   );
@@ -407,8 +483,11 @@ function OperandBlock(props: {
   draft: RouteDraft;
   menu: RouteMenuContext;
   impact: Record<string, CompDetailImpact>;
-  /** Escolhe (no rascunho) onde estes registros contam. */
-  onRoute: (rows: CompDetailRecordRow[], to: RouteTarget) => void;
+  /**
+   * Escolhe (no rascunho) onde estes registros contam. `extra` ausente = cada um
+   * segue pago como já é (só o mês muda).
+   */
+  onRoute: (rows: CompDetailRecordRow[], to: RouteTarget, extra?: boolean) => void;
 }) {
   const { operand, money, draft, menu, impact, onRoute } = props;
   const rows = props.query
@@ -438,8 +517,9 @@ function OperandBlock(props: {
             ariaLabel={`Mudar onde contam os ${rows.length} registros da lista`}
             value={null}
             label={`Mudar todos (${fmtNumBR(rows.length)})`}
+            extraAllowed={rows.some((r) => takesExtra(impact[r.id]))}
             {...menu}
-            onChange={(to) => onRoute(rows, to)}
+            onChange={(to, extra) => onRoute(rows, to, extra)}
           />
         ) : null}
       </div>
@@ -474,7 +554,8 @@ function OperandBlock(props: {
               </TableHeader>
               <TableBody>
                 {slice.map((r) => {
-                  const to = draft.get(r.id) ?? savedTarget(r);
+                  const chosen = draft.get(r.id);
+                  const to = chosen?.to ?? savedTarget(r);
                   // Conta aqui para o indicador ou para alguma comissão: nos
                   // dois casos ele entra na remuneração deste mês.
                   const counts =
@@ -498,8 +579,16 @@ function OperandBlock(props: {
                           value={to}
                           changed={draft.has(r.id)}
                           returnTo={r.movedFrom ?? r.origin}
+                          extraAllowed={takesExtra(impact[r.id])}
+                          extraAt={
+                            chosen
+                              ? chosen.extra
+                                ? chosen.to
+                                : null
+                              : savedExtraAt(impact[r.id])
+                          }
                           {...menu}
-                          onChange={(next) => onRoute([r], next)}
+                          onChange={(next, extra) => onRoute([r], next, extra)}
                         />
                         {tags.map((t) => (
                           <span
@@ -607,14 +696,14 @@ function AdjustmentNotes(props: { detail: CompDetailFactor }) {
   const brought = rows.flatMap((r) =>
     r.movedFrom && rowCounts(r) ? [r.movedFrom] : [],
   );
-  const byCommission = new Map<string, RouteTarget[]>();
+  const byCommission = new Map<string, RouteItem[]>();
   for (const c of all.flatMap((r) => r.commissions))
-    byCommission.set(c.label, [...(byCommission.get(c.label) ?? []), c.to]);
+    byCommission.set(c.label, [...(byCommission.get(c.label) ?? []), c]);
   const notes = [
     ...(excluded > 0 ? [detailExcludedNote(excluded)] : []),
     ...(out.length > 0 ? [detailMovedOutNote(out)] : []),
     ...(brought.length > 0 ? [detailMovedInNote(brought)] : []),
-    ...[...byCommission].map(([label, to]) => detailCommissionNote(label, to)),
+    ...[...byCommission].map(([label, list]) => detailCommissionNote(label, list)),
   ];
   return notes.map((n) => (
     <p key={n} className="text-muted-foreground text-xs">
@@ -685,6 +774,10 @@ function ApplyBar(props: {
   items: ScopeItem[];
   ticks: ScopeTicks;
   onTick: (items: ScopeItem[], on: boolean) => void;
+  /** Pagar à parte: os campos, ou null quando nada marcado aceita. */
+  extra: React.ReactNode;
+  /** Há taxa digitada que não é um número. */
+  invalid: boolean;
   applying: boolean;
   onDiscard: () => void;
   onApply: () => void;
@@ -700,7 +793,10 @@ function ApplyBar(props: {
     keptCommissions: of("commission")
       .filter((i) => !isTicked(i, ticks))
       .map((i) => i.label),
-    otherMonth: targets.some((t) => t !== "here" && t !== "none"),
+    // O adicional diz a taxa dele nos próprios campos.
+    otherMonth: targets.some(
+      ({ to, extra }) => to !== "here" && to !== "none" && !extra,
+    ),
   });
   const group = {
     chosen: props.draft.size,
@@ -731,6 +827,7 @@ function ApplyBar(props: {
           </div>
         </div>
       ) : null}
+      {props.extra}
       {notes.length > 0 ? (
         <div aria-live="polite" className="flex flex-col gap-0.5 text-xs">
           {notes.map((n) => (
@@ -742,7 +839,9 @@ function ApplyBar(props: {
         <span className="text-muted-foreground text-xs">
           {missing
             ? "Marque pelo menos uma comissão ou um indicador para aplicar."
-            : "O cálculo só muda quando você aplicar. Para trocar de indicador ou de mês, aplique ou descarte antes."}
+            : props.invalid
+              ? "Corrija o número do adicional para aplicar."
+              : "O cálculo só muda quando você aplicar. Para trocar de indicador ou de mês, aplique ou descarte antes."}
         </span>
         <span className="flex gap-2">
           <Button
@@ -757,7 +856,7 @@ function ApplyBar(props: {
           <Button
             type="button"
             size="sm"
-            disabled={applying || missing}
+            disabled={applying || missing || props.invalid}
             onClick={props.onApply}
           >
             {applying ? "Recalculando…" : "Aplicar e recalcular"}
@@ -810,6 +909,7 @@ function PanelBody(props: {
   const [loaded, setLoaded] = useState<PanelData | null>(null);
   const [query, setQuery] = useState("");
   const [ticks, setTicks] = useState<ScopeTicks>(NO_TICKS);
+  const [typed, setTyped] = useState<ExtraTyped>(NO_TYPED);
   const [applying, setApplying] = useState(false);
   const [saved, setSaved] = useState<string[]>([]);
 
@@ -867,6 +967,7 @@ function PanelBody(props: {
   const clearDraft = () => {
     setDraft(NO_DRAFT);
     setTicks(NO_TICKS);
+    setTyped(NO_TYPED);
   };
 
   const impact = current?.ok ? current.impact : {};
@@ -880,38 +981,125 @@ function PanelBody(props: {
   );
   const items = current?.ok ? scopeItems(draft, current, origins) : [];
 
-  const route = (rows: CompDetailRecordRow[], to: RouteTarget) => {
+  const route = (
+    rows: { id: string; saved: RouteTarget }[],
+    to: RouteTarget | null,
+    extra?: boolean,
+  ) => {
     const next = new Map(draft);
     for (const r of rows) {
+      const now = impact[r.id];
+      // "Mudar todos" para adicional pula quem não tem como ser um.
+      if (extra && !takesExtra(now)) continue;
+      const before = draft.get(r.id);
+      const target = to ?? before?.to ?? r.saved;
+      const asExtra =
+        target !== "none" &&
+        takesExtra(now) &&
+        (extra ?? (before ? before.extra === true : savedExtraAt(now) != null));
       // É mudança se ALGUM indicador ou comissão dele conta hoje em outro lugar:
       // só o indicador da tela estar igual não basta para desfazer a comissão.
-      const now = impact[r.id];
-      const same = now
-        ? [...Object.values(now.factors), ...Object.values(now.commissions)].every(
-            (t) => t === to,
-          )
-        : savedTarget(r) === to;
+      // Adicional nunca é "igual": escolhê-lo de novo é abrir o motivo e a taxa.
+      const same =
+        !asExtra &&
+        savedExtraAt(now) == null &&
+        (now
+          ? [...Object.values(now.factors), ...Object.values(now.commissions)].every(
+              (t) => t === target,
+            )
+          : r.saved === target);
       if (same) next.delete(r.id);
-      else next.set(r.id, to);
+      else next.set(r.id, { to: target, ...(asExtra ? { extra: true } : {}) });
     }
     setSaved([]);
     if (next.size === 0) clearDraft();
     else setDraft(next);
   };
 
+  const ticked = items.filter((i) => isTicked(i, ticks));
+
+  // Pagar à parte: vale para os escolhidos que contam em algum mês, nas comissões
+  // marcadas que multiplicam o valor de cada registro.
+  const extraIds = [...draft].flatMap(([id, item]) => (item.extra ? [id] : []));
+  const savedExtra = (id: string, blockId: string): CompCommissionExtra | null =>
+    impact[id]?.extras[blockId] ?? null;
+  const tickedCommissions = ticked.filter((i) => i.kind === "commission");
+  const optionOf = (id: string) =>
+    meta?.commissions.find((c) => c.id === id)?.extra;
+  const extraCandidates = [...draft].flatMap(([id, item]) =>
+    item.to !== "none" &&
+    tickedCommissions.some(
+      (i) => i.recordIds.includes(id) && impact[id]?.extras[i.id] !== undefined,
+    )
+      ? [id]
+      : [],
+  );
+  const extraFields = tickedCommissions.flatMap((i): ExtraRateField[] => {
+    const option = optionOf(i.id);
+    const ids = extraIds.filter(
+      (id) => i.recordIds.includes(id) && impact[id]?.extras[i.id] !== undefined,
+    );
+    if (!option || ids.length === 0) return [];
+    const here = ids.every((id) => draft.get(id)?.to === "here");
+    return [
+      { id: i.id, label: i.label, kind: option.kind, rate: here ? option.rate : undefined },
+    ];
+  });
+  /** O motivo gravado do registro (o mesmo em toda comissão marcada com ele). */
+  const savedReason = (id: string) =>
+    Object.values(impact[id]?.extras ?? {}).find((x) => x?.reason)?.reason ?? "";
+  const extraForm: ExtraForm = {
+    reason: typed.reason ?? common(extraIds.map(savedReason)) ?? null,
+    rates: Object.fromEntries(
+      extraFields.map((f) => {
+        const rates = extraIds.map((id) => savedExtra(id, f.id)?.rate ?? null);
+        const same = common(rates);
+        return [
+          f.id,
+          typed.rates?.[f.id] ??
+            (same === undefined ? null : same == null ? "" : fmtNumBR(same)),
+        ];
+      }),
+    ),
+  };
+  const invalidRate = extraFields.some(
+    (f) => parseExtraRate(extraForm.rates[f.id] ?? "", f.kind) === undefined,
+  );
+  /** O que vai gravado no adicional deste registro. */
+  const extraOf = (recordId: string): NonNullable<RouteChange["extra"]> => ({
+    reason: typed.reason ?? savedReason(recordId),
+    rates: Object.fromEntries(
+      extraFields.flatMap((f) => {
+        const text = typed.rates?.[f.id];
+        const rate =
+          text === undefined
+            ? savedExtra(recordId, f.id)?.rate
+            : parseExtraRate(text, f.kind);
+        return rate == null ? [] : [[f.id, rate] as const];
+      }),
+    ),
+  });
+  const withoutExtra = tickedCommissions
+    .filter((i) =>
+      extraIds.some(
+        (id) => i.recordIds.includes(id) && impact[id]?.extras[i.id] === undefined,
+      ),
+    )
+    .map((i) => i.label);
+
   const apply = async () => {
     // Cada registro leva só o que ele mesmo muda: marcar "Vendas Outbound" para
     // dois não põe na conta de Outbound o que não é Outbound.
-    const ticked = items.filter((i) => isTicked(i, ticks));
     const idsOf = (kind: ScopeItem["kind"], recordId: string) =>
       ticked
         .filter((i) => i.kind === kind && i.recordIds.includes(recordId))
         .map((i) => i.id);
-    const changes: RouteChange[] = [...draft].map(([recordId, to]) => ({
+    const changes: RouteChange[] = [...draft].map(([recordId, item]) => ({
       recordId,
-      to,
+      to: item.to,
       factorIds: idsOf("factor", recordId),
       commissionIds: idsOf("commission", recordId),
+      ...(item.extra ? { extra: extraOf(recordId) } : {}),
     }));
     setApplying(true);
     try {
@@ -1063,9 +1251,14 @@ function PanelBody(props: {
         {detail && meta ? (
           <>
             <p className="text-sm">
-              {routeIntroNote(ym, meta.apurado, meta.commissions.length > 0)}
+              {routeIntroNote(
+                ym,
+                meta.apurado,
+                meta.commissions.length > 0,
+                Object.values(impact).some(takesExtra),
+              )}
             </p>
-            <Summary detail={detail} />
+            <Summary detail={detail} extras={current?.ok ? current.extras : []} />
             {detail.manual.length > 0 ? (
               <p className="flex items-start gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -1106,7 +1299,13 @@ function PanelBody(props: {
                   draft={draft}
                   impact={impact}
                   menu={menu}
-                  onRoute={route}
+                  onRoute={(rows, to, extra) =>
+                    route(
+                      rows.map((r) => ({ id: r.id, saved: savedTarget(r) })),
+                      to,
+                      extra,
+                    )
+                  }
                 />
               ))
             )}
@@ -1122,6 +1321,39 @@ function PanelBody(props: {
                     ...Object.fromEntries(list.map((i) => [itemKey(i), on])),
                   })
                 }
+                extra={
+                  extraCandidates.length > 0 ? (
+                    <ExtraFields
+                      checked={
+                        extraIds.length === 0
+                          ? false
+                          : extraCandidates.every((id) => draft.get(id)?.extra)
+                            ? true
+                            : "indeterminate"
+                      }
+                      onChecked={(on) =>
+                        route(
+                          extraCandidates.map((id) => ({ id, saved: "here" })),
+                          null,
+                          on,
+                        )
+                      }
+                      fields={extraFields}
+                      form={extraForm}
+                      onReason={(reason) => setTyped({ ...typed, reason })}
+                      onRate={(id, text) =>
+                        setTyped({ ...typed, rates: { ...typed.rates, [id]: text } })
+                      }
+                      blockedNote={
+                        withoutExtra.length > 0
+                          ? routeExtraBlockedNote(withoutExtra)
+                          : null
+                      }
+                      disabled={applying}
+                    />
+                  ) : null
+                }
+                invalid={invalidRate}
                 applying={applying}
                 onDiscard={clearDraft}
                 onApply={() => void apply()}

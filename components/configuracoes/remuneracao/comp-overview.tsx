@@ -1,3 +1,5 @@
+// Versão: 1.5 | Data: 22/12/2026
+// v1.5 (22/12/2026): o total inclui os adicionais da comissão.
 // Versão: 1.4 | Data: 22/12/2026
 // v1.4 (22/12/2026): cada cartão tem o botão "Registros" (com quantos fogem do
 // padrão) e a frase que explica o caminho fica no topo — é a primeira tela que
@@ -212,7 +214,8 @@ export function CompOverview(props: CompOverviewProps) {
             computed?.realized ?? {},
             props.targetsByPlan[plan.id]?.[member.id] ?? {},
             member.id,
-            props.targetRatesByPlan[plan.id] ?? {}
+            props.targetRatesByPlan[plan.id] ?? {},
+            computed?.extras
           ).total;
         }
         const adjusted = adjustedRecordIds({

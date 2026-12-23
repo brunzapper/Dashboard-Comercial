@@ -1,3 +1,7 @@
+// Versão: 1.8 | Data: 22/12/2026
+// v1.8: ADICIONAL da comissão — conta própria somada ao total sem mexer na conta
+// padrão, na faixa nem na meta; e a guarda estática de que todo leitor do
+// lançamento passa os adicionais ao computeEntry.
 // Versão: 1.7 | Data: 22/12/2026
 // v1.7: comissão com escolha própria de registros — paga sobre a quantidade
 // dela sem mexer no realizado, na meta nem no atingimento.
@@ -32,6 +36,9 @@
 // (tierBy), soma dos blocos com override AGREGADO, defaultTarget como
 // fallback de alvo e targetCurrency convertido via targetRates (taxa ausente
 // ⇒ atingimento null, NUNCA 1:1).
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import type { Formula, FormulaToken } from "@/lib/records/formulas";
@@ -43,8 +50,10 @@ import {
   COMP_FACTORS_REF,
   MAX_COMMISSION_BLOCKS,
   MAX_COMMISSION_TIERS,
+  MAX_EXTRA_REASON,
   MAX_FACTOR_FILTERS,
   MAX_TOTAL_FORMULA_TOKENS,
+  type CompComputedExtra,
   apuracaoRef,
   commissionFactorIds,
   compFactorRef,
@@ -1760,5 +1769,131 @@ describe("comissão com escolha própria de registros", () => {
       "com:c_tab:f_r@f_o": 300,
     });
     expect(tab.basis).toBeNull();
+  });
+
+  describe("adicional (pago à parte da conta padrão)", () => {
+    const REGISTRO = { blockId: "c_out", recordId: A, title: "Hotel", amount: 400 };
+    const com = (
+      extras: CompComputedExtra[],
+      inputs = emptyInputs(),
+      cfg = plano(),
+      realized: Record<string, number | null> = { f_t: 1000, f_o: 300 }
+    ) => computeEntry(cfg, 0, inputs, realized, {}, null, undefined, extras);
+
+    it("inputs.commissionExtras: parse leniente e SOBREVIVE ao round-trip", () => {
+      const inputs = parseCompEntryInputs({
+        commissionExtras: {
+          c1: {
+            [A]: { reason: "  venda   de novembro ", rate: 12.5 },
+            [B]: {},
+            lixo: { reason: "x" },
+          },
+          c2: { [A]: "sim" },
+          c3: { [A]: { rate: -1, reason: 7 } },
+        },
+      });
+      expect(inputs.commissionExtras).toEqual({
+        c1: { [A]: { reason: "venda de novembro", rate: 12.5 }, [B]: {} },
+        c3: { [A]: {} },
+      });
+      expect(
+        parseCompEntryInputs(JSON.parse(JSON.stringify(inputs))).commissionExtras
+      ).toEqual(inputs.commissionExtras);
+      expect("commissionExtras" in parseCompEntryInputs({ commissionExtras: {} })).toBe(false);
+      const longo = parseCompEntryInputs({
+        commissionExtras: { c1: { [A]: { reason: "a".repeat(500) } } },
+      });
+      expect(longo.commissionExtras?.c1[A].reason).toHaveLength(MAX_EXTRA_REASON);
+    });
+
+    it("tem conta própria e soma ao total; comissão, meta e faixa não se mexem", () => {
+      const sem = com([]);
+      const bd = com([{ ...REGISTRO, from: "2026-11", reason: "Atraso" }]);
+      expect(bd.commissionBlocks).toEqual(sem.commissionBlocks);
+      expect(bd.byFactor).toEqual(sem.byFactor);
+      expect(bd.commission).toEqual(sem.commission);
+      // 400 × 50%, a faixa do mês — e não 60%, que seria a de 300 + 400.
+      expect(bd.commissionExtras).toEqual([
+        {
+          ...REGISTRO,
+          from: "2026-11",
+          reason: "Atraso",
+          blockLabel: "Outbound",
+          kind: "pct",
+          amountMoney: true,
+          appliedRate: 50,
+          value: 200,
+        },
+      ]);
+      expect(bd.extrasTotal).toBe(200);
+      expect(bd.total).toBe((sem.total ?? 0) + 200);
+    });
+
+    it("taxa própria vence a da faixa, inclusive num mês sem faixa nenhuma", () => {
+      expect(com([{ ...REGISTRO, rate: 12.5 }]).extrasTotal).toBe(50);
+      const vazio = { f_t: 0, f_o: 0 };
+      const semFaixa = com([REGISTRO], emptyInputs(), plano(), vazio);
+      expect(semFaixa.commissionExtras[0]).toMatchObject({ appliedRate: null, value: 0 });
+      expect(com([{ ...REGISTRO, rate: 10 }], emptyInputs(), plano(), vazio).total).toBe(40);
+    });
+
+    it("sem quantidade lida, vale zero (nunca um número inventado)", () => {
+      expect(com([{ ...REGISTRO, amount: null }]).extrasTotal).toBe(0);
+    });
+
+    it("R$ por unidade: multiplica a quantidade", () => {
+      const cfg = plano();
+      cfg.commissions = [
+        { ...cfg.commissions![1], kind: "per_unit", tiers: [{ fromPct: 1, amount: 30 }] },
+      ];
+      expect(com([{ ...REGISTRO, amount: 2 }], emptyInputs(), cfg).commissionExtras[0]).toMatchObject(
+        { kind: "per_unit", appliedRate: 30, value: 60 }
+      );
+    });
+
+    it("comissão digitada à mão substitui só a conta padrão", () => {
+      const manual = parseCompEntryInputs({ overrides: { commission: 1000 } });
+      expect(com([REGISTRO], manual).total).toBe(1200);
+    });
+
+    it("na fórmula do plano, o adicional entra junto da comissão", () => {
+      const cfg = plano();
+      cfg.totalFormula = f(ref("comp:comissao"), op("*"), { kind: "const", value: 2 });
+      expect(com([REGISTRO], emptyInputs(), cfg).total).toBe((290 + 200) * 2);
+    });
+
+    it("comissão que sumiu do plano ou virou valor fixo não paga o adicional", () => {
+      expect(com([{ ...REGISTRO, blockId: "sumiu" }]).commissionExtras).toEqual([]);
+      const cfg = plano();
+      cfg.commissions = [
+        { ...cfg.commissions![1], kind: "flat", tiers: [{ fromPct: 1, amount: 30 }] },
+      ];
+      expect(com([REGISTRO], emptyInputs(), cfg).extrasTotal).toBe(0);
+    });
+
+    it("todo leitor do lançamento passa os adicionais ao computeEntry", () => {
+      // Quem esquecer mostra (ou publica) um total menor, sem erro nenhum.
+      const root = path.resolve(__dirname, "../..");
+      const files = ["app", "components", "lib"].flatMap((dir) =>
+        readdirSync(path.join(root, dir), { recursive: true, encoding: "utf8" })
+          .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
+          .map((f) => path.join(root, dir, f))
+      );
+      const calls = files.flatMap((file) => {
+        const src = readFileSync(file, "utf8").replace(/^\s*(\/\/|\*).*$/gm, "");
+        return [...src.matchAll(/(?<!function )\bcomputeEntry\(/g)].map((m) => {
+          // Até o parêntese que fecha a chamada (há outras dentro dela).
+          let end = m.index + m[0].length;
+          for (let open = 1; open > 0; end++)
+            open += src[end] === "(" ? 1 : src[end] === ")" ? -1 : 0;
+          return {
+            file: path.relative(root, file),
+            ok: /extras/.test(src.slice(m.index, end)),
+          };
+        });
+      });
+      expect(calls.length).toBeGreaterThanOrEqual(8);
+      expect(calls.filter((c) => !c.ok)).toEqual([]);
+    });
   });
 });

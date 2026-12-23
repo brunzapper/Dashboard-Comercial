@@ -1319,6 +1319,8 @@ describe("recomputePlanMonth — registros que contam em outro mês", () => {
     /** A busca dos registros trazidos falha. */
     failLegs?: boolean;
     config?: unknown;
+    /** Registros que a busca de nomes encontra. */
+    titles?: { id: string; title: string }[];
   }) {
     const writes: Record<string, unknown>[] = [];
     const fake = fakeSupabase({
@@ -1329,6 +1331,7 @@ describe("recomputePlanMonth — registros que contam em outro mês", () => {
             : { data: [{ metric_1: isLeg(args) ? 5 : 80 }], error: null },
       },
       tables: {
+        records: opts.titles ?? [],
         responsibles: responsiblesHandler,
         field_definitions: [],
         field_correspondences: [],
@@ -1368,7 +1371,7 @@ describe("recomputePlanMonth — registros que contam em outro mês", () => {
       fake.rpcCalls
         .filter((c) => (c.args.p_metrics as { field: string }[])[0].field === metric)
         .map((c) => c.args);
-    return { run, writes, calls };
+    return { run, writes, calls, queries: fake.queries };
   }
   const realizedOf = (writes: Record<string, unknown>[]) =>
     (writes[0].computed as { realized: Record<string, number> }).realized;
@@ -1576,6 +1579,102 @@ describe("recomputePlanMonth — registros que contam em outro mês", () => {
       const errors = (writes[0].computed as { errors: Record<string, string> }).errors;
       expect(Object.keys(errors)).toEqual(["com:c_v"]);
       expect(errors["com:c_v"]).toContain("% sobre Vendas");
+    });
+
+    describe("adicional", () => {
+      const extrasOf = (writes: Record<string, unknown>[]) =>
+        (writes[0].computed as { extras?: Record<string, unknown>[] }).extras;
+      const adicional = (from: number, extra: object, to = "2026-07") =>
+        entryRow(from, {
+          commissionRoutes: { c_v: { [TRAZIDO]: to } },
+          commissionExtras: { c_v: { [TRAZIDO]: extra } },
+        });
+      const titles = [{ id: TRAZIDO, title: "Hotel Serra Azul" }];
+
+      it("é medido sozinho e fica fora da quantidade padrão da comissão", async () => {
+        const { run, writes, calls } = setup({
+          entries: [adicional(6, { reason: "Atraso", rate: 20 })],
+          config: comissao(),
+          titles,
+        });
+        expect(await run(7)).toMatchObject({ ok: true, queryErrors: 0 });
+        // A conta padrão é a da janela (80), sem os 5 do registro.
+        expect(realizedOf(writes)).toMatchObject({ f_v: 80, "com:c_v:f_v@f_v": 80 });
+        expect(extrasOf(writes)).toEqual([
+          {
+            blockId: "c_v",
+            recordId: TRAZIDO,
+            title: "Hotel Serra Azul",
+            from: "2026-06",
+            amount: 5,
+            reason: "Atraso",
+            rate: 20,
+          },
+        ]);
+        // Mesma pessoa e mesmas condições, sem recorte de mês.
+        for (const a of calls("value").filter(isLeg)) {
+          expect(respFilterOf(a)).toEqual([M1, M1A]);
+          expect(periodFrom(a)).toBe("1900-01-01");
+        }
+        // 80 × 10% + 5 × 20%.
+        expect(writes[0].total).toBe(9);
+      });
+
+      it("na origem ele só deixa de contar; a linha é do mês em que é pago", async () => {
+        const { run, writes } = setup({
+          entries: [adicional(6, {})],
+          config: comissao(),
+          titles,
+        });
+        await run(6);
+        expect(extrasOf(writes)).toBeUndefined();
+      });
+
+      it("do próprio mês: medido na janela do mês, para não ser pago duas vezes", async () => {
+        const { run, writes, calls } = setup({
+          entries: [adicional(7, {})],
+          config: comissao(),
+          titles,
+        });
+        await run(7);
+        expect(extrasOf(writes)?.[0]).toMatchObject({ amount: 5 });
+        expect(extrasOf(writes)?.[0]).not.toHaveProperty("from");
+        for (const a of calls("value").filter(isLeg)) expect(periodFrom(a)).toBe("2026-07-01");
+      });
+
+      it("excluído ou na lixeira: sem nome e sem valor inventado", async () => {
+        const { run, writes, queries } = setup({
+          entries: [adicional(6, {})],
+          config: comissao(),
+        });
+        await run(7);
+        expect(extrasOf(writes)?.[0].title).toBe("Registro não encontrado");
+        const nomes = queries.find((q) => q.table === "records");
+        expect(nomes?.steps).toContainEqual(
+          expect.objectContaining({ method: "is", args: ["deleted_at", null] })
+        );
+      });
+
+      it("falha ao medir: avisa na comissão e o valor fica zerado", async () => {
+        const { run, writes } = setup({
+          entries: [adicional(6, {})],
+          config: comissao(),
+          titles,
+          failLegs: true,
+        });
+        expect(await run(7)).toMatchObject({ ok: true, queryErrors: 1 });
+        expect(extrasOf(writes)?.[0].amount).toBeNull();
+        expect(writes[0].total).toBe(8);
+        const errors = (writes[0].computed as { errors: Record<string, string> }).errors;
+        expect(errors["com:c_v"]).toContain("% sobre Vendas");
+      });
+
+      it("sem adicional não há consulta de nome nem chave a mais", async () => {
+        const { run, writes, queries } = setup({ entries: [SO_COMISSAO], config: comissao() });
+        await run(7);
+        expect(writes[0].computed).not.toHaveProperty("extras");
+        expect(queries.some((q) => q.table === "records")).toBe(false);
+      });
     });
   });
 

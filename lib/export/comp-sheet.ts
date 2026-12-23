@@ -1,3 +1,7 @@
+// Versão: 1.4 | Data: 22/12/2026
+// v1.4 (22/12/2026): cada ADICIONAL da comissão em linha própria antes dos bônus
+// (mesmo kind, para não exigir republicar o script), com a conta e o motivo, e a
+// parcela "Adicional" na composição do total.
 // Versão: 1.3 | Data: 27/08/2026
 // v1.3: a planilha passou a ser lida por DOIS públicos com necessidades
 // opostas — o colaborador ("quanto eu recebo e por quê?") e o RH ("quem recebe
@@ -50,6 +54,8 @@
 // byte-idêntico e NÃO passa por aqui.
 import {
   bonusRowLabel,
+  commissionExtraMemory,
+  commissionExtraText,
   commissionMemory,
   sheetApuracaoNote,
   sheetCommissionSumNote,
@@ -187,6 +193,7 @@ export function compSheetReport(
     let commission = 0;
     let hasCommission = false;
     let bonus = 0;
+    let extras = 0;
     let total = 0;
     let hasTotal = false;
     let entries = 0;
@@ -205,6 +212,7 @@ export function compSheetReport(
         hasCommission = true;
       }
       bonus += breakdown.bonusTotal;
+      extras += breakdown.extrasTotal;
       if (breakdown.total != null) {
         total += breakdown.total;
         hasTotal = true;
@@ -218,6 +226,7 @@ export function compSheetReport(
       commission,
       hasCommission,
       bonus,
+      extras,
       total,
       hasTotal,
       entries,
@@ -297,6 +306,7 @@ export function compSheetReport(
     commission,
     hasCommission,
     bonus,
+    extras,
     total,
     hasTotal,
   } of summaries) {
@@ -317,7 +327,8 @@ export function compSheetReport(
         sheetSummaryNote(
           roundMoney(factors),
           hasCommission ? roundMoney(commission) : null,
-          roundMoney(bonus)
+          roundMoney(bonus),
+          roundMoney(extras)
         ),
       ],
       tabByLabel.get(label) ?? null
@@ -383,6 +394,19 @@ export function compSheetReport(
           "",
           breakdown.commission.value,
           sheetCommissionSumNote(breakdown.commission.overridden, calculated),
+        ]);
+      }
+      // Mesmo `kind` do bônus: as duas são parcelas avulsas do total, uma ao
+      // lado da outra, e um kind novo exigiria republicar o script da planilha.
+      for (const x of breakdown.commissionExtras) {
+        push("bonus", [
+          commissionExtraMemory(x).label,
+          "",
+          "",
+          "",
+          "",
+          x.value,
+          commissionExtraText(x),
         ]);
       }
       for (const b of entryInputs.bonuses) {

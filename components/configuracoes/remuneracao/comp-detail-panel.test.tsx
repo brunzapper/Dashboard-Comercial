@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+// Versão: 2.2 | Data: 22/12/2026
+// v2.2: ADICIONAL da comissão — a opção só aparece onde dá para usar, leva motivo
+// e taxa no pedido, reabre preenchida para corrigir e nunca apaga o que não foi
+// tocado.
 // Versão: 2.1 | Data: 22/12/2026
 // v2.1: "Marque onde isso vale" — comissões e indicadores que os registros
 // escolhidos afetam. Pinos: o padrão mexe SÓ na comissão (a meta não muda sem
@@ -26,6 +30,7 @@ import { loadCompFactorDetail } from "@/app/(app)/operacao/remuneracao/detail-ac
 import type { RouteTarget } from "@/lib/comp/record-routing";
 import { notifyActionError } from "@/lib/feedback/notify";
 
+import { parseExtraRate } from "./commission-extra";
 import { CompDetailPanel } from "./comp-detail-panel";
 
 const A = "00000000-0000-4000-8000-00000000000a";
@@ -104,6 +109,9 @@ const impactOf = (l: Pick<Loaded, "detail" | "factors" | "commissions">) =>
                 r.commissions.find((x) => x.id === c.id)?.to ?? now,
               ])
             ),
+            extras: Object.fromEntries(
+              l.commissions.filter((c) => c.extra).map((c) => [c.id, null])
+            ),
           },
         ];
       })
@@ -118,6 +126,7 @@ const loaded = (over: Partial<Loaded> = {}): Loaded => {
     factors: [{ id: "f_v", label: "Vendas", adjusted: 0, tierOf: [] }],
     commissions: [],
     vigencia: null,
+    extras: [],
     detail: detail([row(A, "Negócio A"), row(B, "Negócio B")]),
     ...over,
   };
@@ -370,6 +379,193 @@ describe("mudar onde um registro conta", () => {
   });
 });
 
+describe("pagar como adicional da comissão", () => {
+  const COM_EXTRA = [
+    { id: "c_o", label: "50% Outbound", extra: { kind: "pct" as const, rate: 50 } },
+    { id: "c_t", label: "Pela meta" },
+  ];
+  const plano = (over: Partial<Loaded> = {}) =>
+    loaded({ factors: DOIS.slice(0, 1), commissions: COM_EXTRA.slice(0, 1), ...over });
+  const motivo = () => screen.getByLabelText("Motivo (aparece ao lado do valor)");
+  const taxa = () => screen.getByLabelText(/^Porcentagem em "50% Outbound"/);
+  const separar = () => caixa(/^Pagar como adicional/);
+  /** A já é adicional gravado, com motivo e taxa. */
+  const gravado = (extra: { reason?: string; rate?: number } = { reason: "Atraso", rate: 12.5 }) => {
+    const base = plano({
+      detail: detail([
+        row(A, "Negócio A", {
+          commissions: [{ id: "c_o", label: "50% Outbound", to: "here", extra: true }],
+        }),
+        row(B, "Negócio B"),
+      ]),
+    });
+    base.impact[A].extras = { c_o: extra };
+    return base;
+  };
+
+  it("está no Conta em, com a consequência; leva motivo e taxa no pedido", async () => {
+    await renderPanel(plano());
+    abrir("Negócio A");
+    escolher(/^Adicional da comissão em dezembro\/2026.*em linha própria perto do bônus/);
+    expect(contaEm("Negócio A")).toHaveTextContent("Dezembro/2026, adicional");
+    expect(
+      screen.getByText("1 registro conta em dezembro/2026, como adicional da comissão.")
+    ).toBeInTheDocument();
+    expect(separar()).toBeChecked();
+    expect(screen.getByText("Vazio usa a faixa do mês: 50%.")).toBeInTheDocument();
+    expect(screen.getByText(/Só a comissão muda/)).toBeInTheDocument();
+    fireEvent.change(motivo(), { target: { value: "Confirmada em dezembro" } });
+    fireEvent.change(taxa(), { target: { value: "12,5%" } });
+    fireEvent.click(aplicar());
+    await screen.findByRole("status");
+    expect(pedido()).toEqual([
+      {
+        recordId: A,
+        to: "here",
+        factorIds: [],
+        commissionIds: ["c_o"],
+        extra: { reason: "Confirmada em dezembro", rates: { c_o: 12.5 } },
+      },
+    ]);
+  });
+
+  it("vazio usa a faixa do mês; número torto trava o Aplicar com o motivo", async () => {
+    await renderPanel(plano());
+    abrir("Negócio A");
+    escolher(/^Adicional da comissão/);
+    fireEvent.change(taxa(), { target: { value: "doze" } });
+    expect(aplicar()).toBeDisabled();
+    expect(screen.getByText("Corrija o número do adicional para aplicar.")).toBeInTheDocument();
+    fireEvent.change(taxa(), { target: { value: "" } });
+    fireEvent.click(aplicar());
+    await screen.findByRole("status");
+    expect(pedido()?.[0].extra).toEqual({ reason: "", rates: {} });
+  });
+
+  it("de outro mês: a opção já oferece o mês em que a pessoa estava", async () => {
+    await renderPanel(plano());
+    escolher("Trazer registro de outro mês");
+    await waitFor(() => expect(contaEm("Negócio A")).toHaveTextContent("Novembro/2026"));
+    abrir("Negócio A");
+    escolher(/^Adicional da comissão em dezembro\/2026/);
+    expect(
+      screen.getByText("Vazio usa a faixa que a pessoa atingir no mês em que ele for pago.")
+    ).toBeInTheDocument();
+    fireEvent.click(aplicar());
+    await screen.findByRole("status");
+    expect(pedido()).toEqual([
+      expect.objectContaining({ to: "2026-12", factorIds: [], commissionIds: ["c_o"] }),
+    ]);
+    expect(pedido()?.[0]).toHaveProperty("extra");
+  });
+
+  it("dá para separar depois de escolher o mês, pela caixa do rodapé", async () => {
+    await renderPanel(plano());
+    abrir("Negócio A");
+    escolher("Próximo ano");
+    escolher("Janeiro/2027");
+    expect(separar()).not.toBeChecked();
+    expect(screen.queryByLabelText("Motivo (aparece ao lado do valor)")).toBeNull();
+    fireEvent.click(separar());
+    expect(contaEm("Negócio A")).toHaveTextContent("Janeiro/2027, adicional");
+    expect(motivo()).toBeInTheDocument();
+  });
+
+  it("já é adicional: a linha diz; escolher de novo reabre preenchido", async () => {
+    await renderPanel(gravado());
+    expect(screen.getByText("Comissão: adicional")).toBeInTheDocument();
+    abrir("Negócio A");
+    escolher(/^Adicional da comissão/);
+    expect(motivo()).toHaveValue("Atraso");
+    expect(taxa()).toHaveValue("12,5");
+    fireEvent.change(motivo(), { target: { value: "Outro motivo" } });
+    fireEvent.click(aplicar());
+    await screen.findByRole("status");
+    // A taxa, que ninguém tocou, continua a gravada.
+    expect(pedido()?.[0].extra).toEqual({ reason: "Outro motivo", rates: { c_o: 12.5 } });
+  });
+
+  it("voltar a contar junto com os outros é uma escolha normal", async () => {
+    await renderPanel(gravado());
+    abrir("Negócio A");
+    escolher(/^Contar em dezembro\/2026/);
+    expect(separar()).not.toBeChecked();
+    fireEvent.click(aplicar());
+    await screen.findByRole("status");
+    expect(pedido()).toEqual([
+      { recordId: A, to: "here", factorIds: [], commissionIds: ["c_o"] },
+    ]);
+  });
+
+  it("vários com motivos diferentes: campo intocado mantém o de cada um", async () => {
+    const base = gravado();
+    base.impact[B].extras = { c_o: { reason: "Outra coisa" } };
+    await renderPanel(base);
+    fireEvent.click(screen.getByRole("button", { name: /Mudar onde contam os 2 registros/ }));
+    escolher(/^Adicional da comissão/);
+    expect(motivo()).toHaveValue("");
+    expect(motivo()).toHaveAttribute("placeholder", "Cada um tem o seu; escreva para trocar todos");
+    fireEvent.click(aplicar());
+    await screen.findByRole("status");
+    expect(pedido()?.map((c) => c.extra)).toEqual([
+      { reason: "Atraso", rates: { c_o: 12.5 } },
+      { reason: "Outra coisa", rates: {} },
+    ]);
+  });
+
+  it("comissão que não multiplica cada registro: sem opção, ou com aviso ao lado de outra", async () => {
+    await renderPanel(plano({ commissions: COM_EXTRA.slice(1) }));
+    abrir("Negócio A");
+    expect(screen.queryByRole("button", { name: /^Adicional da comissão/ })).toBeNull();
+  });
+
+  it("aviso de que a outra comissão marcada conta junto com os outros", async () => {
+    await renderPanel(plano({ commissions: COM_EXTRA }));
+    escolher("Trazer registro de outro mês");
+    await waitFor(() => expect(contaEm("Negócio A")).toHaveTextContent("Novembro/2026"));
+    abrir("Negócio A");
+    escolher(/^Adicional da comissão/);
+    expect(screen.getByText(/A comissão "Pela meta" não multiplica/)).toBeInTheDocument();
+  });
+
+  it("o resumo mostra os adicionais do mês com a conta e o motivo", async () => {
+    await renderPanel(
+      plano({
+        extras: [
+          {
+            blockId: "c_o",
+            blockLabel: "50% Outbound",
+            recordId: "z",
+            title: "Hotel Serra Azul",
+            from: "2026-11",
+            amount: 1000,
+            amountMoney: true,
+            kind: "pct",
+            appliedRate: 50,
+            reason: "Atraso",
+            value: 500,
+          },
+        ],
+      })
+    );
+    expect(screen.getByText("Pagos à parte neste mês (adicional)")).toBeInTheDocument();
+    expect(screen.getByText(/50% × R\$\s1\.000,00 = R\$\s500,00/)).toBeInTheDocument();
+    expect(screen.getByText("Motivo: Atraso")).toBeInTheDocument();
+  });
+});
+
+describe("taxa digitada", () => {
+  it("ponto é decimal na porcentagem e milhar no valor em reais", () => {
+    expect(parseExtraRate("12.5", "pct")).toBe(12.5);
+    expect(parseExtraRate("12,5 %", "pct")).toBe(12.5);
+    expect(parseExtraRate("R$ 1.500", "per_unit")).toBe(1500);
+    expect(parseExtraRate("1.500,50", "per_unit")).toBe(1500.5);
+    expect(parseExtraRate(" ", "pct")).toBeNull();
+    expect(parseExtraRate("-1", "pct")).toBeUndefined();
+    expect(parseExtraRate("abc", "pct")).toBeUndefined();
+  });
+});
+
 describe("marcar onde a escolha vale", () => {
   const plano = (over: Partial<Loaded> = {}) =>
     loaded({ factors: DOIS, commissions: COMISSOES, ...over });
@@ -418,8 +614,8 @@ describe("marcar onde a escolha vale", () => {
     await renderPanel({
       ...base,
       impact: {
-        [A]: { factors: { f_v: "here", f_o: "here" }, commissions: { c_o: "here" } },
-        [B]: { factors: { f_v: "here" }, commissions: { c_t: "here" } },
+        [A]: { factors: { f_v: "here", f_o: "here" }, commissions: { c_o: "here" }, extras: {} },
+        [B]: { factors: { f_v: "here" }, commissions: { c_t: "here" }, extras: {} },
       },
     });
     abrir("Negócio B");
