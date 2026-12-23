@@ -1,3 +1,11 @@
+// Versão: 1.16 | Data: 22/12/2026
+// v1.16 (22/12/2026): a COMISSÃO pode contar registros diferentes dos do
+// indicador. Cada linha diz em quais comissões ela conta diferente
+// (`commissions`), o "Vale" segue a escolha da comissão que paga, e entram na
+// lista também os registros que vieram de outro mês SÓ por uma comissão (fora
+// da soma do indicador, com `origin`). O painel recebe `impact`: de que
+// indicadores e comissões cada registro participa e onde conta hoje em cada um
+// — só o que a mudança afeta de fato vira opção na tela.
 // Versão: 1.15 | Data: 22/12/2026
 // v1.15 (22/12/2026): CONTAR EM OUTRO MÊS (record-routing.ts). Cada linha diz
 // se conta aqui (`excluded`/`movedTo`) e de onde veio (`movedFrom`): os levados
@@ -93,6 +101,7 @@ import {
   commissionRolesOf,
   resolvedUnitValue,
   tierLadder,
+  type UnitValue,
 } from "@/lib/comp/payout-math";
 import { loadCorrespondences } from "@/lib/correspondences";
 import {
@@ -154,6 +163,8 @@ import {
 import { makeOrFilter } from "@/lib/widgets/or-filter";
 import {
   apuracaoRef,
+  commissionFactorIds,
+  commissionLabel,
   explicitMemberIds,
   monthPeriod,
   derivedSourceFactorIds,
@@ -177,14 +188,19 @@ import {
 import {
   adjustedRecordIds,
   anyMonthPeriod,
+  commissionRoute,
   factorRoute,
   loadRecordMoves,
   movesByMember,
   onlyRecordsFilter,
+  recordOrigins,
   routeIncludeIds,
+  routeTargetOf,
   rowCounts,
   type FactorRoute,
   type RecordMove,
+  type RecordOrigin,
+  type RouteTarget,
 } from "./record-routing";
 
 /** Registros listados por fator (janela; acima disso a lista é truncada com nota). */
@@ -242,6 +258,17 @@ export interface CompDetailRecordRow {
   movedTo: string | null;
   /** "AAAA-MM" de onde ele veio, quando foi trazido para este mês. */
   movedFrom: string | null;
+  /**
+   * "AAAA-MM" do mês de origem quando a data dele NÃO é deste mês. Difere do
+   * `movedFrom` em quem está aqui só por causa de uma comissão: o indicador
+   * segue contando na origem.
+   */
+  origin: string | null;
+  /**
+   * Comissões em que ele conta DIFERENTE deste indicador ("here" = neste mês).
+   * Vazio no caso comum, em que a comissão acompanha o indicador.
+   */
+  commissions: { id: string; label: string; to: RouteTarget }[];
 }
 
 /** Um degrau da escada de faixas, pronto para exibição. */
@@ -840,6 +867,94 @@ function routeFor(
   });
 }
 
+/** Rotas que valem numa lista: a do indicador e a das comissões pagas sobre ele. */
+interface ListRoutes {
+  factorId: string;
+  route: FactorRoute;
+  commissions: {
+    id: string;
+    label: string;
+    route: FactorRoute;
+    /** Outro indicador também entra na conta dela: faltar num é normal. */
+    shared: boolean;
+  }[];
+  origins: Map<string, RecordOrigin>;
+  moves: RecordMove[];
+}
+
+function listRoutes(
+  ctx: CompDetailContext,
+  plan: DetailPlan,
+  memberId: string,
+  factorId: string
+): ListRoutes {
+  const moves = plan.movesByMember.get(memberId) ?? [];
+  const route = routeFor(ctx, plan, memberId, factorId);
+  return {
+    factorId,
+    route,
+    commissions: (plan.config.commissions ?? []).flatMap((block, i) => {
+      const quantities = commissionFactorIds(block);
+      if (!quantities.includes(factorId)) return [];
+      return [
+        {
+          id: block.id,
+          label: commissionLabel(block, i),
+          route: commissionRoute({
+            moves,
+            commissionId: block.id,
+            base: route,
+            ym: ymKey(ctx.year, ctx.month),
+          }),
+          shared: quantities.length > 1,
+        },
+      ];
+    }),
+    origins: recordOrigins(moves),
+    moves,
+  };
+}
+
+/** Onde o registro conta no indicador e em cada comissão que difere dele. */
+function rowTargets(
+  routes: ListRoutes,
+  recordId: string,
+  origin: RecordOrigin | null
+): { to: RouteTarget; commissions: CompDetailRecordRow["commissions"] } {
+  const target = (route: FactorRoute, commissionId?: string) =>
+    routeTargetOf({
+      route,
+      recordId,
+      factorId: routes.factorId,
+      commissionId,
+      origin,
+      moves: routes.moves,
+    });
+  const to = target(routes.route);
+  return {
+    to,
+    commissions: routes.commissions
+      .map((c) => ({ id: c.id, label: c.label, to: target(c.route, c.id) }))
+      .filter((c) => c.to !== to),
+  };
+}
+
+/**
+ * R$ que a linha rende neste mês. O valor por unidade vem da comissão ou do
+ * peso (unitValue); quando é da comissão, quem decide se a linha paga é a
+ * escolha DELA, não a do indicador.
+ */
+function rowContribution(
+  row: Pick<CompDetailRecordRow, "excluded" | "movedTo" | "commissions">,
+  uv: UnitValue | null,
+  value: number
+): number | null {
+  if (uv == null || !Number.isFinite(value)) return null;
+  const own = row.commissions.find((c) => c.id === uv.blockId);
+  const pays = own ? own.to === "here" : rowCounts(row);
+  return pays ? roundMoney(uv.perUnit * value) : null;
+}
+
 function planStatement(plan: DetailPlan, memberId: string, label: string) {
   const entry = plan.entryByMember.get(memberId) ?? null;
   if (!entry) return null;
@@ -861,11 +976,17 @@ function toDetailRow(
   labels: RecordLabels,
   period: DashboardPeriod,
   // R$ por unidade do realizado; null = relação não linear (nada de inventar).
-  perUnit: number | null,
-  route: FactorRoute
+  uv: UnitValue | null,
+  routes: ListRoutes,
+  /** A data do registro é deste mês? (Não = foi buscado pelo id.) */
+  own: boolean
 ): CompDetailRecordRow {
-  const excluded = route.excluded.has(record.id);
-  const movedTo = route.movedOut.get(record.id) ?? null;
+  const { route } = routes;
+  const origin = own ? null : (routes.origins.get(record.id) ?? null);
+  const { to, commissions } = rowTargets(routes, record.id, origin);
+  const excluded = to === "none";
+  const movedTo =
+    route.movedOut.get(record.id) ?? (to === "here" || to === "none" ? null : to);
   const root = ctx.rootByRecordType.get(record.record_type);
   const dateRef =
     (root && period.fieldBySource?.[root.key]) ?? period.field ?? "closed_at";
@@ -885,12 +1006,7 @@ function toDetailRow(
     ),
     stage: recordCellValue(record, "stage", ctx.allFields, labels),
     value: Number.isFinite(numeric) ? numeric : null,
-    contribution:
-      rowCounts({ excluded, movedTo }) &&
-      perUnit != null &&
-      Number.isFinite(numeric)
-        ? roundMoney(perUnit * numeric)
-        : null,
+    contribution: rowContribution({ excluded, movedTo, commissions }, uv, numeric),
     // recordColumnValue (não recordCellValue): resolve também `unified:` e
     // `match:`, que podem ser o campo do operando.
     valueText:
@@ -908,6 +1024,8 @@ function toDetailRow(
     excluded,
     movedTo,
     movedFrom: route.movedIn.get(record.id) ?? null,
+    origin: origin?.ym ?? null,
+    commissions,
   };
 }
 
@@ -956,9 +1074,10 @@ async function loadOperandRecords(
   operand: FactorOperand,
   rowBudget: number,
   memberId: string,
-  perUnit: number | null,
-  route: FactorRoute
+  uv: UnitValue | null,
+  routes: ListRoutes
 ): Promise<CompDetailOperand> {
+  const { route } = routes;
   const valueLabel = operand.field === "*" ? "Registros" : operand.fieldLabel;
   const query = operandRecordQuery(ctx, plan, factor, operand, memberId);
   if (!query.ok) {
@@ -994,7 +1113,13 @@ async function loadOperandRecords(
   // podem ser o pedaço cortado de uma lista longa. Quem já está na janela (a
   // data foi corrigida para dentro do mês) não se repete.
   const ownIds = new Set(own.map((r) => r.id));
-  const broughtIds = [...route.movedIn.keys()].filter((id) => !ownIds.has(id));
+  const broughtIds = [
+    ...new Set(
+      [route, ...routes.commissions.map((c) => c.route)].flatMap((r) => [
+        ...r.movedIn.keys(),
+      ])
+    ),
+  ].filter((id) => !ownIds.has(id));
   const brought =
     broughtIds.length > 0
       ? await loadBroughtRecords(
@@ -1010,7 +1135,16 @@ async function loadOperandRecords(
   // A listagem NÃO tira os desmarcados nem os levados para outro mês (senão não
   // daria para desfazer): eles vêm na lista, marcados, e saem só da conta.
   const detailRows = kept.map((r) =>
-    toDetailRow(r, ctx, operand, ctx.fkLabels, query.period, perUnit, route)
+    toDetailRow(
+      r,
+      ctx,
+      operand,
+      ctx.fkLabels,
+      query.period,
+      uv,
+      routes,
+      ownIds.has(r.id)
+    )
   );
   // Campo que o modo lista não sabe resolver (unified:/match:) não vira Σ — um
   // número ali seria pior que a ausência dele.
@@ -1268,7 +1402,7 @@ export async function loadFactorRecords(
 ): Promise<CompDetailFactor> {
   const fb = breakdown?.byFactor[factor.id] ?? null;
   const operands = factorOperands(ctx, factor);
-  const route = routeFor(ctx, plan, memberId, routedBy);
+  const routes = listRoutes(ctx, plan, memberId, routedBy);
 
   // ---- Memória de cálculo (o "como isso vira dinheiro") ----
   const roles = commissionRolesOf(plan.config, factor.id);
@@ -1332,8 +1466,8 @@ export async function loadFactorRecords(
         memberId,
         breakdown,
         rowBudget,
-        uv?.perUnit ?? null,
-        route
+        uv,
+        routes
       )),
     };
   }
@@ -1359,8 +1493,8 @@ export async function loadFactorRecords(
         operand,
         perOperand,
         memberId,
-        uv?.perUnit ?? null,
-        route
+        uv,
+        routes
       )
     );
   }
@@ -1392,7 +1526,7 @@ export async function loadFactorRecords(
   const faltando =
     routedBy === factor.id
       ? broughtMissing(
-          route,
+          routes,
           [...byKey.values()].flatMap((b) => b.rows)
         )
       : [];
@@ -1430,12 +1564,19 @@ function manualOverrides(
 
 /** Aviso dos trazidos que não apareceram em lista nenhuma; vazio = todos vieram. */
 function broughtMissing(
-  route: FactorRoute,
+  routes: ListRoutes,
   rows: { id: string }[]
 ): string[] {
   const listed = new Set(rows.map((r) => r.id));
-  const missing = routeIncludeIds(route).filter((id) => !listed.has(id));
-  return missing.length > 0 ? [detailBroughtMissingNote(missing.length)] : [];
+  const missing = new Set(
+    [
+      routes.route,
+      ...routes.commissions.filter((c) => !c.shared).map((c) => c.route),
+    ]
+      .flatMap(routeIncludeIds)
+      .filter((id) => !listed.has(id))
+  );
+  return missing.size > 0 ? [detailBroughtMissingNote(missing.size)] : [];
 }
 
 /**
@@ -1454,8 +1595,8 @@ async function derivedRecords(
   memberId: string,
   breakdown: CompBreakdown | null,
   rowBudget: number,
-  perUnit: number | null,
-  route: FactorRoute
+  uv: UnitValue | null,
+  routes: ListRoutes
 ): Promise<Pick<CompDetailFactor, "operands" | "listedForCompare" | "warnings">> {
   const parts: { label: string; coef: number }[] = [];
   const net = new Map<string, CompDetailRecordRow>();
@@ -1496,7 +1637,7 @@ async function derivedRecords(
     }
   }
   if (!truncated)
-    for (const w of broughtMissing(route, [...net.values()])) warnings.add(w);
+    for (const w of broughtMissing(routes, [...net.values()])) warnings.add(w);
   const rows = [...net.values()]
     .filter((r) => Math.abs(r.value ?? 0) >= 0.005)
     .map((r) => {
@@ -1505,8 +1646,7 @@ async function derivedRecords(
         ...r,
         value,
         valueText: "",
-        contribution:
-          rowCounts(r) && perUnit != null ? roundMoney(perUnit * value) : null,
+        contribution: rowContribution(r, uv, value),
       };
     });
   if (rows.length === 0) return { operands: [], listedForCompare: null, warnings: [...warnings] };
@@ -1564,6 +1704,25 @@ function comparableQuantity(
   return null; // média: o Σ das linhas não é o valor do operando
 }
 
+export interface CompDetailFactorOption {
+  id: string;
+  label: string;
+  adjusted: number;
+  /** Comissões cuja FAIXA sai do atingimento deste indicador. */
+  tierOf: string[];
+}
+
+export interface CompDetailCommissionOption {
+  id: string;
+  label: string;
+}
+
+/** Situação de um registro em tudo de que ele participa no plano. */
+export interface CompDetailImpact {
+  factors: Record<string, RouteTarget>;
+  commissions: Record<string, RouteTarget>;
+}
+
 export type FactorDetailResult =
   | {
       ok: true;
@@ -1574,11 +1733,128 @@ export type FactorDetailResult =
       /** Mês APURADO ("AAAA-MM") — difere do lançamento quando apuracaoShifted. */
       apurado: string;
       /** Indicadores do plano, com quantos registros fogem do padrão em cada um. */
-      factors: { id: string; label: string; adjusted: number }[];
+      factors: CompDetailFactorOption[];
+      /** Comissões do plano que contam registros (as que têm escolha própria). */
+      commissions: CompDetailCommissionOption[];
+      /**
+       * Onde cada registro da lista conta hoje, em cada indicador e em cada
+       * comissão de que ele participa. É a lista do que uma mudança afeta.
+       */
+      impact: Record<string, CompDetailImpact>;
       /** Meses que o plano cobre: fora deles o registro não tem onde contar. */
       vigencia: CompPlanVigencia | null;
     }
   | { ok: false; message: string };
+
+/**
+ * Quanto cada um destes registros soma num indicador de REGISTROS, em qualquer
+ * mês; ausente = não é dele (outra origem, outra pessoa, campo vazio). Mesmo
+ * recorte do cálculo, pelo mesmo caminho dos trazidos de outro mês.
+ */
+async function factorValues(
+  supabase: SupabaseClient,
+  ctx: CompDetailContext,
+  plan: DetailPlan,
+  factor: CompFactor,
+  memberId: string,
+  ids: string[]
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  await Promise.all(
+    factorOperands(ctx, factor).map(async (operand) => {
+      const query = operandRecordQuery(ctx, plan, factor, operand, memberId);
+      if (!query.ok) return; // sem recorte de pessoa o indicador nem é calculado
+      const records = await loadBroughtRecords(
+        supabase,
+        ctx,
+        query.configs,
+        query.period,
+        ids
+      );
+      for (const r of records) {
+        const v =
+          operand.field === "*" ? 1 : Number(resolveRecordRef(r, operand.field));
+        out.set(r.id, (out.get(r.id) ?? 0) + (Number.isFinite(v) ? v : 0));
+      }
+    })
+  );
+  return out;
+}
+
+/**
+ * De que indicadores e comissões cada registro listado participa, e onde conta
+ * hoje em cada um. É o que permite à tela perguntar só pelo que muda de fato —
+ * uma venda que não é Outbound não oferece "Vendas Outbound".
+ */
+async function recordImpact(
+  supabase: SupabaseClient,
+  ctx: CompDetailContext,
+  plan: DetailPlan,
+  factor: CompFactor,
+  memberId: string,
+  detail: CompDetailFactor
+): Promise<Record<string, CompDetailImpact>> {
+  const rows = new Map<string, CompDetailRecordRow>();
+  const listed = new Map<string, number>();
+  for (const r of detail.operands.flatMap((o) => o.rows)) {
+    if (!rows.has(r.id)) rows.set(r.id, r);
+    listed.set(r.id, (listed.get(r.id) ?? 0) + (r.value ?? 0));
+  }
+  const ids = [...rows.keys()];
+  if (ids.length === 0) return {};
+
+  const { factors } = plan.config;
+  const values = new Map<string, Map<string, number>>();
+  await Promise.all(
+    factors.map(async (f) => {
+      if (isDerivedFactor(f)) return;
+      values.set(
+        f.id,
+        f.id === factor.id
+          ? listed
+          : await factorValues(supabase, ctx, plan, f, memberId, ids)
+      );
+    })
+  );
+  const belongs = (f: CompFactor, id: string): boolean => {
+    if (f.id === factor.id) return true;
+    if (!isDerivedFactor(f)) return values.get(f.id)?.has(id) ?? false;
+    const coefs = linearOriginCoefficients(f);
+    // Conta que não é soma (uma razão, por exemplo): toda origem a afeta.
+    if (!coefs)
+      return derivedSourceFactorIds(f).some((o) => values.get(o)?.has(id));
+    let net = 0;
+    for (const [o, coef] of coefs) net += coef * (values.get(o)?.get(id) ?? 0);
+    return Math.abs(net) >= 0.005;
+  };
+
+  const routesOf = new Map(
+    factors.map((f) => [f.id, listRoutes(ctx, plan, memberId, f.id)])
+  );
+  return Object.fromEntries(
+    [...rows].map(([id, row]) => {
+      const impact: CompDetailImpact = { factors: {}, commissions: {} };
+      const targets = new Map(
+        factors
+          .filter((f) => belongs(f, id))
+          .map((f) => {
+            const routes = routesOf.get(f.id) as ListRoutes;
+            const origin = row.origin ? (routes.origins.get(id) ?? null) : null;
+            return [f.id, rowTargets(routes, id, origin)] as const;
+          })
+      );
+      for (const [fid, t] of targets) impact.factors[fid] = t.to;
+      for (const block of plan.config.commissions ?? []) {
+        const main = commissionFactorIds(block).find((fid) => targets.has(fid));
+        const t = main != null ? targets.get(main) : undefined;
+        if (t)
+          impact.commissions[block.id] =
+            t.commissions.find((c) => c.id === block.id)?.to ?? t.to;
+      }
+      return [id, impact];
+    })
+  );
+}
 
 /** Uma célula (diálogo de conferência da tela). */
 export async function loadFactorDetail(
@@ -1604,6 +1880,30 @@ export async function loadFactorDetail(
   const inputs = parseCompEntryInputs(plan.entryByMember.get(opts.memberId)?.inputs);
   const moves = plan.movesByMember.get(opts.memberId) ?? [];
   const ym = ymKey(ctx.year, ctx.month);
+  const impact = await recordImpact(
+    supabase,
+    ctx,
+    plan,
+    factor,
+    opts.memberId,
+    detail
+  );
+  const blocks = (plan.config.commissions ?? []).map((block, i) => ({
+    block,
+    label: commissionLabel(block, i),
+    counts: commissionFactorIds(block),
+  }));
+  // A lista mostra TODA comissão de que o registro participa, não só as pagas
+  // sobre o indicador aberto (é por ele que a pessoa chegou, não o assunto).
+  for (const row of detail.operands.flatMap((o) => o.rows)) {
+    const here = impact[row.id];
+    row.commissions = blocks.flatMap(({ block, label }) => {
+      const to = here?.commissions[block.id];
+      return to != null && to !== here.factors[factor.id]
+        ? [{ id: block.id, label, to }]
+        : [];
+    });
+  }
   const apurado = apuracaoRef(ctx.year, ctx.month, plan.config);
   return {
     ok: true,
@@ -1615,8 +1915,26 @@ export async function loadFactorDetail(
     factors: plan.config.factors.map((f) => ({
       id: f.id,
       label: f.label,
-      adjusted: adjustedRecordIds({ inputs, moves, ym, factorIds: [f.id] }).size,
+      adjusted: adjustedRecordIds({
+        inputs,
+        moves,
+        ym,
+        factorIds: [f.id],
+        commissionIds: blocks
+          .filter((b) => b.counts.includes(f.id))
+          .map((b) => b.block.id),
+      }).size,
+      tierOf: blocks
+        .filter(
+          ({ block }) =>
+            block.tierBy !== "realized" && block.triggerFactorId === f.id
+        )
+        .map((b) => b.label),
     })),
+    commissions: blocks
+      .filter((b) => b.counts.length > 0)
+      .map((b) => ({ id: b.block.id, label: b.label })),
+    impact,
     vigencia: plan.config.vigencia ?? null,
   };
 }

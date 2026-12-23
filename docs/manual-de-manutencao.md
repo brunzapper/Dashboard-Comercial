@@ -1,4 +1,6 @@
-<!-- Versão: 1.49 | Data: 22/12/2026 -->
+<!-- Versão: 1.50 | Data: 22/12/2026 -->
+<!-- v1.50 (22/12/2026): §4.7 — Remuneração: a escolha pode valer só para a
+     comissão, sem mexer na meta nem nos indicadores. -->
 <!-- v1.49 (22/12/2026): §4.7 — Remuneração: registro que não deve contar no
      mês, ou que deve contar em outro. -->
 <!-- v1.48 (11/10/2026): §4.6 — Processos Inteligentes do Bitrix (0155):
@@ -761,7 +763,8 @@ Ensure-only: nada já existente é sobrescrito. Runbook PÓS-geração:
 
 **Um registro não deve contar na remuneração do mês, ou deve contar em outro
 mês** (22/12/2026; só admin). Por padrão todo registro conta no mês da data
-dele. A exceção é por pessoa e por indicador:
+dele. A exceção é por pessoa e pode valer só para a comissão, só para um
+indicador ou para os dois:
 
 1. Operação → Remuneração, com o mês certo no seletor: vale a Visão geral ou a
    aba Lançamentos do plano. Em plano que apura o mês anterior, os registros de
@@ -769,11 +772,24 @@ dele. A exceção é por pessoa e por indicador:
 2. **Registros**, ao lado do nome da pessoa. A coluna "Conta em" diz onde cada
    registro conta; clique nela para escolher outro mês ou "Não contar".
    "Mudar todos" vale para os que estão na lista (a busca filtra).
-3. Com mais de um indicador no plano, diga se a escolha vale para todos ou só
-   para o que está aberto. Exemplo: com "Vendas Totais" e "Vendas Outbound",
-   tirar só do Outbound tira o pagamento do Outbound e mantém a venda no
-   atingimento de Totais.
+3. No rodapé, **marque onde isso vale**. Aparecem só as comissões e os
+   indicadores que os registros escolhidos afetam. As comissões já vêm
+   marcadas e os indicadores não: assim muda o que a pessoa recebe, e a meta e
+   o atingimento ficam como estão. Marque um indicador se a venda também deve
+   sair (ou mudar de mês) na meta. Embaixo das listas a tela diz a consequência
+   do que está marcado.
 4. **Aplicar e recalcular**. Nada é gravado antes disso.
+
+Duas regras que explicam o valor:
+
+- Comissão com faixa pela **meta** usa sempre o atingimento do indicador. Tirar
+  uma venda só da comissão não muda a faixa, só a base.
+- Comissão levada para **outro mês** é paga com a faixa que a pessoa atingir
+  naquele mês.
+
+Quando a comissão conta um registro diferente do indicador, a linha dele traz a
+etiqueta ("Comissão: janeiro/2027", "Comissão: não conta"). Para voltar ao
+normal, escolha de novo o mês do registro: aí tudo vem marcado.
 
 O caminho inverso (um registro de outro mês que deve contar neste) é o botão
 **Trazer registro de outro mês**, na mesma tela: ele abre o mês anterior e já

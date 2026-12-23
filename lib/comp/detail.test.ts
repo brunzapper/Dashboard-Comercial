@@ -783,6 +783,183 @@ describe("loadFactorRecords", () => {
       expect(daOrigem.operands[0].listedSum).toBe(300);
     });
 
+    describe("comissão com escolha própria", () => {
+      const SOBRE_VENDAS = {
+        id: "c_v",
+        label: "% sobre Vendas",
+        triggerFactorId: "f_v",
+        basisKind: "factor" as const,
+        basisFactorId: "f_v",
+        tierBy: "attainment" as const,
+        kind: "pct" as const,
+        tiers: [{ fromPct: 0, ratePct: 10 }],
+      };
+      /** Lançamentos com as escolhas de comissão feitas em cada mês. */
+      const planOwn = (
+        rows: { from: number; ids: Record<string, string>; excluded?: string[] }[],
+        config: Partial<CompPlanConfig> = {}
+      ): DetailPlan => ({
+        ...planMoving([], [], { commissions: [SOBRE_VENDAS], ...config }),
+        movesByMember: new Map([
+          [
+            M1,
+            recordMovesFromRows(
+              rows.map((r) => ({
+                plan_id: "p1",
+                responsible_id: M1,
+                period_year: 2026,
+                period_month: r.from,
+                inputs: {
+                  commissionRoutes: { c_v: r.ids },
+                  ...(r.excluded ? { excluded: { f_v: r.excluded } } : {}),
+                },
+              }))
+            ),
+          ],
+        ]),
+      });
+      const paga = {
+        ...breakdownStub(300),
+        commissionBlocks: [
+          {
+            blockId: "c_v",
+            kind: "pct",
+            tierBy: "attainment",
+            tier: SOBRE_VENDAS.tiers[0],
+          },
+        ],
+      } as unknown as CompBreakdown;
+      const loadOwn = (plan: DetailPlan) =>
+        loadFactorRecords(setup().db, ctxWith(), plan, factor(), M1, paga);
+
+      it("a linha segue contando no indicador e só deixa de valer comissão", async () => {
+        const out = await loadOwn(planOwn([{ from: 8, ids: { [uid(1)]: "2026-09", [uid(2)]: "none" } }]));
+        const op = out.operands[0];
+        expect(op.rows.map((r) => r.commissions.map((c) => c.to))).toEqual([
+          [],
+          ["2026-09"],
+          ["none"],
+        ]);
+        expect(op.rows.map((r) => r.contribution)).toEqual([10, null, null]);
+        // Realizado, soma e contagem são do indicador: intactos.
+        expect(op.listedSum).toBe(300);
+        expect(op.countedTotal).toBe(3);
+        expect(op.rows.every((r) => !r.excluded && r.movedTo == null)).toBe(true);
+      });
+
+      it("a trazida só pela comissão aparece, vale comissão e não soma no indicador", async () => {
+        const out = await loadOwn(planOwn([{ from: 7, ids: { [uid(9)]: "2026-08" } }]));
+        const op = out.operands[0];
+        expect(op.rows[0]).toMatchObject({
+          id: uid(9),
+          origin: "2026-07",
+          movedFrom: null,
+          movedTo: "2026-07",
+          contribution: 10,
+          commissions: [{ id: "c_v", label: "% sobre Vendas", to: "here" }],
+        });
+        expect(op.listedSum).toBe(300);
+        expect(op.countedTotal).toBe(3);
+        expect(op.aggNote).toContain("3 registros");
+        expect(out.warnings).toEqual([]);
+      });
+
+      it("trazida que o indicador já não contava na origem: 'não conta', nunca 'conta em julho'", async () => {
+        const out = await loadOwn(
+          planOwn([{ from: 7, ids: { [uid(9)]: "2026-08" }, excluded: [uid(9)] }])
+        );
+        expect(out.operands[0].rows[0]).toMatchObject({ excluded: true, movedTo: null });
+      });
+
+      it("trazida que não atende mais às condições vira aviso", async () => {
+        const plan = planOwn([{ from: 7, ids: { [uid(9)]: "2026-08" } }]);
+        const out = await loadFactorRecords(setup([]).db, ctxWith(), plan, factor(), M1, paga);
+        expect(out.warnings[0]).toContain("não atende mais às condições");
+      });
+
+      it("impact: só os indicadores e comissões de que cada registro participa", async () => {
+        // Plano real: Totais, Outbound e "Totais − Outbound". r0 é Outbound.
+        const outbound = factor({
+          id: "f_o",
+          label: "Outbound",
+          filters: [{ field: "custom:fonte", op: "eq", value: "Outbound" }],
+        });
+        const sem = factor({
+          id: "f_d",
+          label: "Sem Outbound",
+          realizedFrom: "indicators",
+          sources: [],
+          formula: {
+            tokens: [
+              { kind: "field", ref: "comp:f:f_v:realizado" },
+              { kind: "op", op: "-" },
+              { kind: "field", ref: "comp:f:f_o:realizado" },
+            ],
+          },
+        });
+        const config: Partial<CompPlanConfig> = {
+          factors: [factor(), outbound, sem],
+          commissions: [
+            { ...SOBRE_VENDAS, id: "c_tab", label: "Pela meta", basisFactorId: "f_d" },
+            { ...SOBRE_VENDAS, id: "c_v", label: "Outbound", triggerFactorId: "f_o", basisFactorId: "f_o", tierBy: "realized" },
+            { ...SOBRE_VENDAS, id: "c_fixo", label: "Fixo", basisKind: "base", basisFactorId: undefined, kind: "flat", tiers: [{ fromPct: 100, amount: 5 }] },
+          ],
+        };
+        const { db } = fakeSupabase({
+          tables: {
+            records: (q) => {
+              const ids = byId(q);
+              const data = JSON.stringify(q.steps).includes("Outbound")
+                ? agosto.slice(0, 1)
+                : agosto;
+              return {
+                data: ids ? data.filter((r) => ids.includes(r.id)) : data,
+                error: null,
+                count: data.length,
+              };
+            },
+            record_matches: [],
+            responsibles: [{ id: M1, display_name: "Ana" }],
+          },
+        });
+        const plan = planOwn([{ from: 8, ids: { [uid(0)]: "2026-09" } }], config);
+        const open = async (factorId: string) => {
+          const res = await loadFactorDetail(db, ctxWith({ plans: [plan] }), {
+            planId: "p1",
+            factorId,
+            memberId: M1,
+            memberLabel: "Ana",
+          });
+          if (!res.ok) throw new Error(res.message);
+          return res;
+        };
+        const res = await open("f_v");
+        expect(res.impact).toEqual({
+          [uid(0)]: { factors: { f_v: "here", f_o: "here" }, commissions: { c_v: "2026-09" } },
+          [uid(1)]: { factors: { f_v: "here", f_d: "here" }, commissions: { c_tab: "here" } },
+          [uid(2)]: { factors: { f_v: "here", f_d: "here" }, commissions: { c_tab: "here" } },
+        });
+        // Fixo pela meta não conta registro: não é opção.
+        expect(res.commissions).toEqual([
+          { id: "c_tab", label: "Pela meta" },
+          { id: "c_v", label: "Outbound" },
+        ]);
+        expect(res.factors).toEqual([
+          { id: "f_v", label: "Vendas", adjusted: 0, tierOf: ["Pela meta", "Fixo"] },
+          { id: "f_o", label: "Outbound", adjusted: 1, tierOf: [] },
+          { id: "f_d", label: "Sem Outbound", adjusted: 0, tierOf: [] },
+        ]);
+        // Mesmo aberta por Vendas (que não é base dela), a linha diz a comissão.
+        expect(res.detail.operands[0].rows[0].commissions).toEqual([
+          { id: "c_v", label: "Outbound", to: "2026-09" },
+        ]);
+        // Aberta pelo derivado: só o que é dele, com a mesma situação.
+        const derivada = await open("f_d");
+        expect(Object.keys(derivada.impact)).toEqual([uid(1), uid(2)]);
+        expect(derivada.impact[uid(1)]).toEqual(res.impact[uid(1)]);
+      });
+    });
+
     it("loadFactorDetail: indicadores com ajustes, mês apurado, vigência e o que foi digitado", async () => {
       const config: Partial<CompPlanConfig> = {
         factors: [factor(), factor({ id: "f_o", label: "Outbound" })],

@@ -1,3 +1,7 @@
+// Versão: 2.4 | Data: 22/12/2026
+// v2.4 (22/12/2026): em saveRecordRoutes cada registro mexido diz em quais
+// indicadores e em quais COMISSÕES a escolha vale — dá para mudar só o que é
+// pago, sem mexer na meta.
 // Versão: 2.3 | Data: 22/12/2026
 // v2.3 (22/12/2026): saveRecordRoutes substitui saveExcludedRecords — além de
 // "não contar", o registro pode CONTAR EM OUTRO MÊS. Recebe só o que mudou (e
@@ -571,10 +575,7 @@ export async function saveRecordRoutes(input: {
   responsibleId: string;
   year: number;
   month: number;
-  factorId: string;
-  /** A escolha vale para todos os indicadores do plano, não só para este. */
-  allFactors: boolean;
-  /** Só os registros que mudaram. */
+  /** Só os registros que mudaram, cada um com onde a escolha vale. */
   changes: RouteChange[];
 }): Promise<SaveRoutesResult> {
   const err = await ensureAdmin();
@@ -600,8 +601,6 @@ export async function saveRecordRoutes(input: {
       responsibleId: canonicalOf(input.responsibleId, canon),
       year: input.year,
       month: input.month,
-      factorId: input.factorId,
-      allFactors: input.allFactors === true,
       changes: input.changes,
       orgId,
     }

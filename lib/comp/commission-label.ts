@@ -1,3 +1,8 @@
+// Versão: 1.18 | Data: 22/12/2026
+// v1.18 (22/12/2026): a COMISSÃO pode contar registros à parte do indicador —
+// frase e etiqueta de quem difere (detailCommissionNote/detailCommissionTags),
+// aviso na memória de cálculo (COMMISSION_OWN_RECORDS_NOTE) e as da pergunta
+// "onde isso vale" (ROUTE_*, routeItemCount, routeScopeNotes).
 // Versão: 1.17 | Data: 22/12/2026
 // v1.17 (22/12/2026): frases de CONTAR EM OUTRO MÊS — os registros levados
 // (detailMovedOutNote), os trazidos (detailMovedInNote/detailMovedFromTag), o
@@ -132,6 +137,20 @@ function triggerFmt(cb: CompCommissionBlockBreakdown, v: number): string {
 export function commissionMemory(
   cb: CompCommissionBlockBreakdown
 ): CommissionMemory {
+  const mem = blockMemory(cb);
+  return cb.ownRecords
+    ? { ...mem, tierNote: `${mem.tierNote}; ${COMMISSION_OWN_RECORDS_NOTE}` }
+    : mem;
+}
+
+/**
+ * A comissão contou registros diferentes dos do indicador. Sem isto, o valor da
+ * conta dela pareceria errado ao lado do realizado.
+ */
+export const COMMISSION_OWN_RECORDS_NOTE =
+  "esta comissão conta registros diferentes dos do indicador";
+
+function blockMemory(cb: CompCommissionBlockBreakdown): CommissionMemory {
   const memberTiers = cb.memberTiersApplied;
   if (cb.triggerValue == null) {
     return {
@@ -612,6 +631,79 @@ export function detailBroughtMissingNote(count: number): string {
     : `${fmtNumBR(count)} registros trazidos de outros meses não entraram no cálculo: eles não atendem mais às condições deste indicador.`;
 }
 
+/** "em janeiro/2027" | "neste mês" | null (não conta em mês nenhum). */
+function targetText(to: RouteTarget): string | null {
+  if (to === "none") return null;
+  return to === "here" ? "neste mês" : `em ${detailMonthText(to)}`;
+}
+
+/** "1 registro não conta e 2 registros contam em janeiro/2027" (sem ponto). */
+function countByTarget(
+  targets: RouteTarget[],
+  text: (to: RouteTarget, one: boolean) => string
+): string {
+  const counts = new Map<RouteTarget, number>();
+  for (const t of targets) counts.set(t, (counts.get(t) ?? 0) + 1);
+  return joinPt(
+    [...counts]
+      // Quem conta aqui, quem não conta e, por último, os meses em ordem.
+      .sort(([a], [b]) => {
+        const rank = (t: RouteTarget) => (t === "here" ? 0 : t === "none" ? 1 : 2);
+        return rank(a) - rank(b) || a.localeCompare(b);
+      })
+      .map(
+        ([to, n]) =>
+          `${n === 1 ? "1 registro" : `${fmtNumBR(n)} registros`} ${text(to, n === 1)}`
+      )
+  );
+}
+
+/**
+ * Registros que uma comissão conta diferente do indicador em tela (um destino
+ * por registro). Vale para os dois lados: tanto faz se quem saiu do padrão foi a
+ * comissão ou o indicador.
+ */
+export function detailCommissionNote(label: string, targets: RouteTarget[]): string {
+  const quem = countByTarget(targets, (to, one) => {
+    const onde = targetText(to);
+    return onde == null
+      ? one ? "não conta" : "não contam"
+      : `${one ? "conta" : "contam"} ${onde}`;
+  });
+  return `A comissão "${label}" conta diferente deste indicador: ${quem}.`;
+}
+
+/**
+ * Etiquetas curtas da linha para as comissões que a contam diferente do
+ * indicador. O nome da comissão só entra quando há mais de uma a distinguir.
+ */
+export function detailCommissionTags(
+  commissions: { label: string; to: RouteTarget }[],
+  named: boolean
+): string[] {
+  return commissions.map(({ label, to }) => {
+    const quem = named ? label : "Comissão";
+    if (to === "here") return `${quem}: neste mês`;
+    return `${quem}: ${to === "none" ? "não conta" : detailMonthText(to)}`;
+  });
+}
+
+/**
+ * O indicador aberto não tem ajuste nenhum, mas outro tem: quem veio pelo
+ * "1 ajuste" da grade precisa saber onde ele está.
+ */
+export function detailElsewhereNote(labels: string[]): string {
+  return `Os registros ajustados deste mês estão em ${joinPt(labels)}: clique ${labels.length === 1 ? "nesse indicador" : "num desses indicadores"}, acima, para ver.`;
+}
+
+/** Marca, na planilha, da linha que só a comissão conta neste mês. */
+export const SHEET_ONLY_COMMISSION_TAG = "só na comissão, fora do subtotal";
+
+/** Etiqueta de quem está na lista só porque uma comissão o trouxe. */
+export function detailOnlyCommissionTag(origin: string): string {
+  return `De ${detailMonthText(origin)}, só para a comissão`;
+}
+
 /** Valor digitado à mão no lançamento vence a conta feita com os registros. */
 export function detailManualNote(labels: string[]): string {
   return `Há valor digitado à mão neste lançamento (${labels.join(", ")}). Ele vale mais que o cálculo: enquanto estiver lá, mudar os registros pode não alterar o que a pessoa recebe.`;
@@ -649,45 +741,90 @@ export function detailDerivedNote(sourceLabels: string[]): string {
  * da remuneração são diferentes — é a primeira coisa a dizer, senão a lista de
  * dezembro só com datas de novembro parece errada.
  */
-export function routeIntroNote(ym: string, apurado: string): string {
+export function routeIntroNote(
+  ym: string,
+  apurado: string,
+  /** O plano tem comissão que pode contar registros à parte do indicador? */
+  hasCommissions = false
+): string {
   const quais =
     ym === apurado
       ? `Todo registro de ${detailMonthText(ym)} conta por padrão.`
       : `A remuneração de ${detailMonthText(ym)} paga os registros de ${detailMonthText(apurado)}, e todos contam por padrão.`;
-  return `${quais} Se algum não deve contar, ou deve contar em outro mês, mude em "Conta em" e aplique.`;
+  const onde = hasCommissions
+    ? " Antes de aplicar, você marca se muda só a comissão ou também os indicadores e a meta."
+    : "";
+  return `${quais} Se algum não deve contar, ou deve contar em outro mês, mude em "Conta em" e aplique.${onde}`;
 }
 
 /** O que foi escolhido na tela e ainda não vale (um destino por registro). */
 export function routeDraftNote(targets: RouteTarget[], ym: string): string {
-  const counts = new Map<RouteTarget, number>();
-  for (const t of targets) counts.set(t, (counts.get(t) ?? 0) + 1);
-  const parts = [...counts]
-    // Quem volta a contar, quem não conta e, por último, os meses em ordem.
-    .sort(([a], [b]) => {
-      const rank = (t: RouteTarget) => (t === "here" ? 0 : t === "none" ? 1 : 2);
-      return rank(a) - rank(b) || a.localeCompare(b);
-    })
-    .map(([to, n]) => {
-      const um = n === 1;
-      const quem = um ? "1 registro" : `${fmtNumBR(n)} registros`;
-      if (to === "here")
-        return `${quem} ${um ? "volta" : "voltam"} a contar em ${detailMonthText(ym)}`;
-      if (to === "none") return `${quem} ${um ? "não conta" : "não contam"}`;
-      return `${quem} ${um ? "conta" : "contam"} em ${detailMonthText(to)}`;
-    });
-  return parts.length > 0 ? `${joinPt(parts)}.` : "";
+  if (targets.length === 0) return "";
+  const quem = countByTarget(targets, (to, one) => {
+    if (to === "here")
+      return `${one ? "volta" : "voltam"} a contar em ${detailMonthText(ym)}`;
+    if (to === "none") return one ? "não conta" : "não contam";
+    return `${one ? "conta" : "contam"} em ${detailMonthText(to)}`;
+  });
+  return `${quem}.`;
+}
+
+export const ROUTE_COMMISSIONS_TITLE = "Comissões";
+export const ROUTE_COMMISSIONS_HINT = "Muda o que a pessoa recebe.";
+export const ROUTE_FACTORS_TITLE = "Indicadores";
+export const ROUTE_FACTORS_HINT = "Muda o realizado, a meta batida e o atingimento.";
+
+/** Quantos dos registros escolhidos entram neste item; null = todos. */
+export function routeItemCount(affected: number, chosen: number): string | null {
+  return affected < chosen
+    ? `${fmtNumBR(affected)} de ${fmtNumBR(chosen)} registros`
+    : null;
+}
+
+/**
+ * Consequência do que está marcado, em frases. É aqui que a pessoa confere se
+ * vai mexer só no pagamento ou também na meta — antes de aplicar.
+ */
+export function routeScopeNotes(args: {
+  /** Rótulos marcados e, dos indicadores, as comissões cuja faixa eles definem. */
+  commissions: string[];
+  factors: { label: string; tierOf: string[] }[];
+  /** Comissões afetadas que ficaram de fora. */
+  keptCommissions: string[];
+  /** Algum registro vai contar em outro mês? */
+  otherMonth: boolean;
+}): string[] {
+  const { commissions, factors, keptCommissions } = args;
+  if (commissions.length + factors.length === 0) return [];
+  const aspas = (l: string) => `"${l}"`;
+  const out: string[] = [];
+  if (factors.length === 0)
+    out.push("Só a comissão muda. Os indicadores, a meta e o atingimento ficam como estão.");
+  else if (keptCommissions.length > 0)
+    out.push(
+      `${keptCommissions.length === 1 ? "A comissão" : "As comissões"} ${joinPt(keptCommissions.map(aspas))} ${keptCommissions.length === 1 ? "continua contando" : "continuam contando"} os mesmos registros de hoje.`
+    );
+  for (const f of factors)
+    if (f.tierOf.length > 0)
+      out.push(
+        `O atingimento de ${f.label} define a faixa de ${joinPt(f.tierOf.map(aspas))}: a taxa pode mudar junto.`
+      );
+  if (args.otherMonth && commissions.length > 0)
+    out.push("No outro mês, a comissão é paga com a faixa que a pessoa atingir lá.");
+  return out;
 }
 
 /** O que aconteceu com cada mês depois de aplicar. */
 export function routeSavedNotes(res: {
   recalculated?: string[];
   pending?: string[];
+  failed?: string[];
   republish?: string[];
 }): string[] {
   const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
   const meses = (list: string[]) => cap(joinPt(list.map(detailMonthText)));
   const out: string[] = [];
-  const { recalculated = [], pending = [], republish = [] } = res;
+  const { recalculated = [], pending = [], failed = [], republish = [] } = res;
   if (recalculated.length > 0)
     out.push(
       `${meses(recalculated)} ${recalculated.length === 1 ? "foi recalculado" : "foram recalculados"}.`
@@ -697,6 +834,10 @@ export function routeSavedNotes(res: {
       pending.length === 1
         ? `${meses(pending)} ainda não foi recalculado: abra esse mês e clique em Recalcular para a mudança valer lá.`
         : `${meses(pending)} ainda não foram recalculados: abra cada um e clique em Recalcular para a mudança valer lá.`
+    );
+  if (failed.length > 0)
+    out.push(
+      `${meses(failed)}: parte dos registros não pôde ser lida e o valor pode ter saído menor. Clique em Recalcular ${failed.length === 1 ? "nesse mês" : "em cada mês"} para tentar de novo.`
     );
   if (republish.length > 0)
     out.push(

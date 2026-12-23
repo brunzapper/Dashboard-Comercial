@@ -1,3 +1,6 @@
+// Versão: 1.1 | Data: 22/12/2026
+// v1.1: cada escolha diz em quais indicadores e comissões vale; o que não é do
+// plano (ou não conta registro) é descartado, e consulta que falhou é avisada.
 // Versão: 1.0 | Data: 22/12/2026
 // Gravação de "em que mês cada registro conta". O recálculo em si é do engine
 // (engine.test.ts) e aqui é mockado; o que está pinado é o que se GRAVA, quais
@@ -36,6 +39,26 @@ const factor = (id: string, label: string) => ({
 const CONFIG: CompPlanConfig = {
   v: 1,
   factors: [factor("f_v", "Vendas"), factor("f_o", "Outbound")],
+  commissions: [
+    {
+      id: "c_v",
+      label: "% sobre Vendas",
+      triggerFactorId: "f_v",
+      basisKind: "factor",
+      basisFactorId: "f_v",
+      tierBy: "attainment",
+      kind: "pct",
+      tiers: [{ fromPct: 0, ratePct: 10 }],
+    },
+    {
+      id: "c_fixo",
+      triggerFactorId: "f_v",
+      basisKind: "base",
+      tierBy: "attainment",
+      kind: "flat",
+      tiers: [{ fromPct: 100, amount: 500 }],
+    },
+  ],
 };
 
 const PLAN: CompPlanRow = {
@@ -84,8 +107,9 @@ function setup(entries: Entry[], failWrite?: (n: number) => boolean) {
       },
     },
   });
+  // Sem dizer onde vale, a escolha vale para Vendas e para a comissão dela.
   const save = (
-    changes: RouteChange[],
+    changes: (Pick<RouteChange, "recordId" | "to"> & Partial<RouteChange>)[],
     over: Partial<Parameters<typeof saveRecordRouting>[2]> = {}
   ) =>
     saveRecordRouting(fake.db, fake.db, {
@@ -94,9 +118,9 @@ function setup(entries: Entry[], failWrite?: (n: number) => boolean) {
       responsibleId: "ana",
       year: 2026,
       month: 11,
-      factorId: "f_v",
-      allFactors: false,
-      changes,
+      changes: changes.map((c) =>
+        c ? { factorIds: ["f_v"], commissionIds: ["c_v"], ...c } : c
+      ),
       orgId: "org-1",
       ...over,
     });
@@ -197,13 +221,46 @@ describe("saveRecordRouting", () => {
     expect(res.republish).toEqual(["2026-11", "2026-12"]);
   });
 
-  it("vale para todos os indicadores quando a pessoa escolhe assim", async () => {
+  it("vale em cada indicador marcado, registro a registro", async () => {
     const { save, writes } = setup([entry(2026, 11)]);
-    await save([{ recordId: A, to: "none" }], { allFactors: true });
+    await save([
+      { recordId: A, to: "none", factorIds: ["f_v", "f_o"] },
+      { recordId: B, to: "none" },
+    ]);
     expect((writes[0].row.inputs as { excluded: unknown }).excluded).toEqual({
-      f_v: [A],
+      f_v: [A, B],
       f_o: [A],
     });
+  });
+
+  it("só a comissão: grava à parte e recalcula, sem tocar no indicador", async () => {
+    const { save, writes } = setup([entry(2026, 11), entry(2026, 12)]);
+    const res = await save([
+      { recordId: A, to: "2026-12", factorIds: [], commissionIds: ["c_v"] },
+    ]);
+    expect(writes.map((w) => w.row.inputs)).toEqual([
+      { ...parseCompEntryInputs(null), commissionRoutes: { c_v: { [A]: "2026-12" } } },
+    ]);
+    expect(res.recalculated).toEqual(["2026-11", "2026-12"]);
+  });
+
+  it("indicador ou comissão de fora do plano não entra; sem nada que valha, não grava", async () => {
+    const { save, queries } = setup([entry(2026, 11)]);
+    const res = await save([
+      { recordId: A, to: "none", factorIds: ["f_x"], commissionIds: ["c_x"] },
+      // Valor fixo pela meta não conta registro: não tem escolha própria.
+      { recordId: B, to: "none", factorIds: [], commissionIds: ["c_fixo"] },
+      { recordId: B, to: "none", factorIds: null as never, commissionIds: "c_v" as never },
+    ]);
+    expect(res).toEqual({ ok: false, message: "Nenhuma mudança para aplicar." });
+    expect(queries).toHaveLength(0);
+  });
+
+  it("mês recalculado com consulta que falhou é avisado", async () => {
+    vi.mocked(recomputePlanMonth).mockResolvedValue({ ok: true, queryErrors: 1 });
+    const { save } = setup([entry(2026, 11)]);
+    const res = await save([{ recordId: A, to: "none" }]);
+    expect(res).toMatchObject({ ok: true, recalculated: ["2026-11"], failed: ["2026-11"] });
   });
 
   it("escolher o próprio mês é o mesmo que contar aqui", async () => {
@@ -236,7 +293,6 @@ describe("saveRecordRouting", () => {
       ok: false,
       message: "Nenhuma mudança para aplicar.",
     });
-    expect((await save([{ recordId: A, to: "none" }], { factorId: "f_x" })).ok).toBe(false);
     const demais = Array.from({ length: MAX_ROUTE_CHANGES + 1 }, (_, i) => ({
       recordId: uuid(i),
       to: "none" as const,

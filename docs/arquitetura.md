@@ -1,4 +1,5 @@
-<!-- Versão: 4.5 | Data: 22/12/2026 -->
+<!-- Versão: 4.6 | Data: 22/12/2026 -->
+<!-- v4.6 (22/12/2026): §4.18 — Remuneração: a COMISSÃO pode contar registros à parte do indicador (`inputs.commissionRoutes`), sem mexer na meta; invariante 26. -->
 <!-- v4.5 (22/12/2026): §4.18 — Remuneração: registro que conta em OUTRO mês (`inputs.moved`, `lib/comp/record-routing.ts`, `extraLegs`) e o caminho à vista (botão "Registros"); invariante 26. -->
 <!-- v4.4 (09/12/2026): §4.8 — "Agrupar período" com sub-base: data da sub, escopo por busca própria, sem contagem dupla. -->
 <!-- v4.3 (09/12/2026): §4.8 — campo Sim/Não em filtro é LISTA (true/false); aviso de literal na fórmula. -->
@@ -4469,9 +4470,8 @@ total opcional por plano.
   lugar nenhum) e recalcula aquela pessoa em cada mês AFETADO que já tem número.
   Mês de destino ainda sem cálculo volta em `pending` (a escolha está guardada e
   entra quando ele for calculado) e mês já publicado em `republish` (o espelho
-  só muda ao publicar de novo) — a tela diz os três. Com mais de um indicador
-  ela PERGUNTA se a escolha vale para todos ou só para aquele, sem nada
-  pré-marcado: o efeito em dinheiro é diferente (ver o derivado, abaixo).
+  só muda ao publicar de novo) — a tela diz os três, e também o mês recalculado
+  em que alguma consulta falhou (`failed`).
   *Listagem:* NÃO esconde quem não conta (é ela que permite desfazer). Cada
   linha leva `excluded`/`movedTo`/`movedFrom`, fica fora do Σ e do "Vale", e a
   contagem confrontada é a de quem CONTA (`countedTotal`; lista truncada com
@@ -4479,6 +4479,43 @@ total opcional por plano.
   que não atende mais às condições do indicador vira aviso, nunca some calado. A
   aba `Det-<Nome>` omite quem não conta e diz quantos saíram, para onde foram e
   de onde vieram. Levar um registro para o mês de OUTRO plano não existe.
+  **Só na comissão (22/12/2026):** a mesma escolha pode valer para uma COMISSÃO
+  sem valer para o indicador — tirar uma venda do pagamento, ou pagá-la em
+  outro mês, com a meta e o atingimento intactos. Vive em
+  `inputs.commissionRoutes[blockId]` = `{ id: "none" | "AAAA-MM" }`, no
+  lançamento de ORIGEM, ao lado de `excluded`/`moved`. *Ausência = a comissão
+  acompanha o indicador* (todo lançamento anterior segue byte-equivalente);
+  `"none"` não paga em mês nenhum; o próprio mês de origem é a comissão FIXADA
+  ali, seja qual for a escolha do indicador. `commissionFactorIds` diz o que uma
+  comissão conta: o indicador-base e, com `tierBy: "realized"`, também o que
+  define a faixa. Comissão que não conta registro (valor fixo pelo atingimento)
+  não tem escolha própria e não aparece na tela. *A regra da faixa:* com
+  `tierBy: "attainment"` a faixa vem SEMPRE do indicador, porque é a meta; com
+  `"realized"` ela vem da quantidade da própria comissão — sem isso, a venda
+  levada para um mês em que o indicador está zerado não acharia faixa e não
+  seria paga em mês nenhum. Levada para outro mês, é paga com a faixa que a
+  pessoa atingir LÁ. *Cálculo:* o engine consulta de novo só quando a rota da
+  comissão difere da do indicador (`sameRoute`) e guarda o cru em
+  `realized["com:<bloco>:<fator>@<origem>"]` (`commissionOriginKey`; derivado
+  relê cada origem com a escolha da comissão). `computeEntry` usa essa
+  quantidade só na base e na faixa da comissão e marca `ownRecords`, que a
+  memória de cálculo diz por extenso; realizado digitado à mão continua
+  vencendo. Consulta que falha vira null + `errors["com:<bloco>"]`, com aviso na
+  célula da comissão — nunca o número do indicador no lugar.
+  *Tela:* no lugar de "todos × só este", o rodapé lista as COMISSÕES e os
+  INDICADORES que os registros escolhidos afetam de fato. Quem diz é o servidor
+  (`impact`, em `loadFactorDetail`): de que indicadores e comissões cada
+  registro participa — derivado incluso, pela conta líquida — e onde conta hoje
+  em cada um. O padrão marca as comissões e deixa os indicadores de fora (a
+  meta não muda sem alguém marcar); voltar ao mês do registro marca tudo, porque
+  desfazer é desfazer em todo lugar. Cada registro leva só os itens de que
+  participa. *Gravação* (`applyRouteChanges`): mudar SÓ o indicador FIXA a
+  comissão que o acompanhava onde ela estava, senão tirar a venda da meta
+  tiraria o pagamento junto, calado; e escolha de comissão igual à do indicador
+  é descartada (volta a acompanhá-lo). *Listagem:* registro trazido só pela
+  comissão aparece no mês de destino com `origin`, fora da soma e da contagem do
+  indicador, e o "Vale" segue quem paga. Na aba `Det-<Nome>` ele entra marcado
+  "só na comissão, fora do subtotal".
   **Indicador DERIVADO (27/11/2026):** `factor.realizedFrom = "indicators"`
   troca a origem do realizado — em vez de consultar registros, a `formula` do
   fator é uma conta de contexto "record" sobre o realizado EFETIVO (override
@@ -7924,7 +7961,10 @@ principalmente — para mantenedores humanos.
     `lib/comp/record-routing.ts`: registro levado conta SÓ no destino, então a
     janela do mês pula também os trazidos e eles entram uma vez, pelo id, como
     `extraLegs` somadas na basis; escrita SÓ por `saveRecordRoutes`, e falha ao
-    ler os movimentos aborta o recompute.
+    ler os movimentos aborta o recompute. A COMISSÃO acompanha o indicador até
+    ter escolha própria (`inputs.commissionRoutes`): ela muda a base e a faixa
+    por realizado DELA, NUNCA o realizado, a meta ou a faixa por atingimento; e
+    mudar só o indicador fixa a comissão onde estava.
 
 27. **Filtros de relação por NOME se resolvem no ENGINE, antes do canon
     (§4.10).** Valor não-UUID em filtro de `responsible_id`/`operation_id`
