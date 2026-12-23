@@ -1,4 +1,5 @@
-<!-- Versão: 3.40 | Data: 22/12/2026 -->
+<!-- Versão: 3.41 | Data: 22/12/2026 -->
+<!-- v3.41 (22/12/2026): `comp_entries` — `inputs.commissionExtras` e `computed.extras` (registro pago como adicional da comissão) — só shape de jsonb, sem migração. -->
 <!-- v3.40 (22/12/2026): `comp_entries.inputs` ganha `commissionRoutes` (registro que uma comissão conta diferente do indicador) — só shape de jsonb, sem migração. -->
 <!-- v3.39 (22/12/2026): `comp_entries.inputs` ganha `moved` (registro que conta em outro mês) — só shape de jsonb, sem migração. -->
 <!-- v3.38 (08/12/2026): 0158 — grupo OU (`@or`) nos filtros dos RPCs de widget (predicado de sub-base). -->
@@ -608,13 +609,17 @@ plano×responsável×ano×mês (única por essa tupla + org): `base_amount` (nul
 default do plano), `inputs` jsonb (`{overrides:{factors:{fid:{realized?,
 attainmentPct?, payout?}}, commission?, total?}, bonuses:[{id,label,amount}],
 note?, excluded?:{fid:[recordId]}, moved?:{fid:{recordId:"AAAA-MM"}},
-commissionRoutes?:{blockId:{recordId:"none"|"AAAA-MM"}}}` — SEM targets;
+commissionRoutes?:{blockId:{recordId:"none"|"AAAA-MM"}},
+commissionExtras?:{blockId:{recordId:{reason?,rate?}}}}` — SEM targets;
 `excluded` = registros que não contam neste mês, `moved` = registros deste mês
 que contam em outro, `commissionRoutes` = o mesmo só para uma comissão (sem a
-chave, ela acompanha o indicador), regra em `lib/comp/record-routing.ts`),
+chave, ela acompanha o indicador), `commissionExtras` = pago à parte da conta
+padrão dessa comissão, com motivo e taxa opcionais (o mês está sempre em
+`commissionRoutes`), regra em `lib/comp/record-routing.ts`),
 `computed` jsonb (snapshot CRU do recompute: `{v:1, at,
 realized:{fid}, errors?}`, mais `realized["com:<bloco>:<fid>@<origem>"]` quando
-uma comissão conta registros à parte — os efetivos são DERIVADOS na leitura por
+uma comissão conta registros à parte, e `extras:[{blockId, recordId, title,
+from?, amount, reason?, rate?}]` quando há adicional a pagar no mês — os efetivos são DERIVADOS na leitura por
 `computeEntry`; recompute nunca toca `inputs`), `total` numeric (efetivo, p/
 listagem), `mirror_record_id` FK → `records` `on delete set null` (dedup do
 registro publicado na base espelho "Remuneração") e `published_at`. RLS:

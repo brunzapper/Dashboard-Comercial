@@ -1,4 +1,5 @@
-<!-- Versão: 4.6 | Data: 22/12/2026 -->
+<!-- Versão: 4.7 | Data: 22/12/2026 -->
+<!-- v4.7 (22/12/2026): §4.18 — Remuneração: registro pago como ADICIONAL da comissão (`inputs.commissionExtras` → `computed.extras`), com conta e motivo próprios perto do bônus; invariante 26. -->
 <!-- v4.6 (22/12/2026): §4.18 — Remuneração: a COMISSÃO pode contar registros à parte do indicador (`inputs.commissionRoutes`), sem mexer na meta; invariante 26. -->
 <!-- v4.5 (22/12/2026): §4.18 — Remuneração: registro que conta em OUTRO mês (`inputs.moved`, `lib/comp/record-routing.ts`, `extraLegs`) e o caminho à vista (botão "Registros"); invariante 26. -->
 <!-- v4.4 (09/12/2026): §4.8 — "Agrupar período" com sub-base: data da sub, escopo por busca própria, sem contagem dupla. -->
@@ -4516,6 +4517,35 @@ total opcional por plano.
   comissão aparece no mês de destino com `origin`, fora da soma e da contagem do
   indicador, e o "Vale" segue quem paga. Na aba `Det-<Nome>` ele entra marcado
   "só na comissão, fora do subtotal".
+  **Adicional da comissão (22/12/2026):** o registro sai da conta padrão da
+  comissão e é pago numa linha própria, ao lado do bônus, com a conta e o motivo
+  dele. Existe porque somar a venda trazida à base do bloco faz parecer que ela
+  contou como as outras. Vive em
+  `inputs.commissionExtras[blockId][recordId]` = `{ reason?, rate? }`, no
+  lançamento de ORIGEM e SEMPRE junto do destino em `commissionRoutes` (é lá que
+  está o mês; adicional do próprio mês grava o próprio mês). Só vale em comissão
+  que multiplica registros (`commissionTakesExtra`: base = indicador, e não valor
+  fixo); nas outras a tela não oferece a opção, ou avisa. *Roteamento:*
+  `commissionRoute` devolve o registro em `extras`, e `routeSkipIds` o tira da
+  base E da faixa por realizado do bloco. *Cálculo:* o engine mede cada um
+  SOZINHO (um `runFactor` só com aquele id, com as condições do indicador e o
+  crédito da pessoa; derivado relê as origens) e guarda o cru em
+  `computed.extras` (`{ blockId, recordId, title, from?, amount, reason?,
+  rate? }`). O `computeEntry` recebe essa lista no 8º parâmetro e paga
+  `amount` × (`rate` própria ?? taxa da faixa do MÊS EM QUE É PAGO). Quem lê
+  um lançamento tem de passá-la: sem ela o total sairia menor, calado
+  (guarda estática em `model.test.ts`). *Totais:* total = indicadores + comissão
+  + adicionais + bônus; `overrides.commission` troca só a comissão padrão e
+  `overrides.total` vence tudo; na fórmula livre o adicional entra dentro de
+  `comp:comissao`, e no espelho dentro de `rem_comissao` (senão base + comissão
+  + bônus não fechariam com o publicado). *Exibição:* a frase sai só de
+  `commissionExtraMemory`/`commissionExtraText` (`commission-label.ts`); grade
+  com a coluna "Adicional" antes de "Bônus", que só existe em mês com adicional;
+  cartões, PDF, CSV e planilha com uma linha por registro acima do bônus. Na
+  planilha o kind é o `bonus` que já existia: não é preciso republicar o `.gs`.
+  *Gravação:* o motivo tem até `MAX_EXTRA_REASON` caracteres, a taxa respeita os
+  mesmos limites da faixa do plano, e campo que ninguém tocou mantém o que cada
+  registro já tinha.
   **Indicador DERIVADO (27/11/2026):** `factor.realizedFrom = "indicators"`
   troca a origem do realizado — em vez de consultar registros, a `formula` do
   fator é uma conta de contexto "record" sobre o realizado EFETIVO (override
@@ -7964,7 +7994,10 @@ principalmente — para mantenedores humanos.
     ler os movimentos aborta o recompute. A COMISSÃO acompanha o indicador até
     ter escolha própria (`inputs.commissionRoutes`): ela muda a base e a faixa
     por realizado DELA, NUNCA o realizado, a meta ou a faixa por atingimento; e
-    mudar só o indicador fixa a comissão onde estava.
+    mudar só o indicador fixa a comissão onde estava. Registro pago como
+    ADICIONAL (`inputs.commissionExtras`) sai da base e da faixa do bloco, é
+    medido sozinho (`computed.extras`) e soma ao total em linha própria: todo
+    leitor de lançamento passa `extras` ao `computeEntry`.
 
 27. **Filtros de relação por NOME se resolvem no ENGINE, antes do canon
     (§4.10).** Valor não-UUID em filtro de `responsible_id`/`operation_id`

@@ -6,6 +6,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  commissionExtraMemory,
+  commissionExtraText,
+  routeExtraBlockedNote,
+  routeExtraRateHint,
+  sheetSummaryNote,
+  sheetTotalNote,
   routeScopeNotes,
   detailCommissionTags,
   detailCommissionNote,
@@ -32,6 +38,7 @@ import {
   computeEntry,
   parseCompEntryInputs,
   type CompCommissionBlockBreakdown,
+  type CompCommissionExtraBreakdown,
   type CompFactor,
   type CompFactorBreakdown,
   type CompPlanConfig,
@@ -505,9 +512,12 @@ describe("registros que contam em outro mês", () => {
 
   it("rascunho: resume por destino, com os meses em ordem", () => {
     expect(routeDraftNote([], "2026-12")).toBe("");
-    expect(routeDraftNote(["none"], "2026-12")).toBe("1 registro não conta.");
+    expect(routeDraftNote([{ to: "none" }], "2026-12")).toBe("1 registro não conta.");
     expect(
-      routeDraftNote(["2027-02", "none", "2027-01", "here", "none"], "2026-12")
+      routeDraftNote(
+        ["2027-02", "none", "2027-01", "here", "none"].map((to) => ({ to })),
+        "2026-12"
+      )
     ).toBe(
       "1 registro volta a contar em dezembro/2026, 2 registros não contam, 1 registro conta em janeiro/2027 e 1 registro conta em fevereiro/2027."
     );
@@ -531,6 +541,9 @@ describe("registros que contam em outro mês", () => {
 });
 
 describe("comissão com escolha própria de registros", () => {
+  // O Intl pt-BR põe espaço inquebrável entre "R$" e o número.
+  const norm = (s: string) => s.replace(/[\u00a0\u202f]/g, " ");
+
   it("a memória de cálculo diz que os registros foram ajustados à parte", () => {
     const base = block({
       label: "Outbound",
@@ -554,10 +567,15 @@ describe("comissão com escolha própria de registros", () => {
   });
 
   it("frase e etiquetas de quem ela conta diferente", () => {
-    expect(detailCommissionNote("Outbound", ["2027-01"])).toBe(
+    expect(detailCommissionNote("Outbound", [{ to: "2027-01" }])).toBe(
       'A comissão "Outbound" conta diferente deste indicador: 1 registro conta em janeiro/2027.'
     );
-    expect(detailCommissionNote("Outbound", ["2027-01", "none", "here", "none"])).toBe(
+    expect(
+      detailCommissionNote(
+        "Outbound",
+        ["2027-01", "none", "here", "none"].map((to) => ({ to }))
+      )
+    ).toBe(
       'A comissão "Outbound" conta diferente deste indicador: 1 registro conta neste mês, 2 registros não contam e 1 registro conta em janeiro/2027.'
     );
     const duas = [
@@ -572,6 +590,127 @@ describe("comissão com escolha própria de registros", () => {
     expect(detailCommissionTags([{ label: "Outbound", to: "2027-01" }], false)).toEqual([
       "Comissão: janeiro/2027",
     ]);
+  });
+
+  it("adicional: a conta, de que comissão, de que mês, com que taxa e por quê", () => {
+    const extra: CompCommissionExtraBreakdown = {
+      blockId: "c",
+      blockLabel: "50% Outbound",
+      recordId: "r",
+      title: "Hotel Serra Azul",
+      from: "2026-11",
+      amount: 5300,
+      amountMoney: true,
+      kind: "pct",
+      appliedRate: 50,
+      reason: "Confirmada em dezembro",
+      value: 2650,
+    };
+    const mem = commissionExtraMemory(extra);
+    expect(mem.label).toBe("Adicional — Hotel Serra Azul");
+    expect(norm(mem.formula ?? "")).toBe("50% × R$ 5.300,00 = R$ 2.650,00");
+    expect(mem.note).toBe(
+      'Pago à parte da comissão "50% Outbound", com a mesma faixa do mês. Veio de novembro/2026.'
+    );
+    expect(norm(commissionExtraText(extra))).toBe(
+      `50% × R$ 5.300,00 = R$ 2.650,00 — ${mem.note} Motivo: Confirmada em dezembro`
+    );
+    // Taxa própria, contagem e sem motivo.
+    const unidade = commissionExtraMemory({
+      ...extra,
+      from: undefined,
+      reason: undefined,
+      kind: "per_unit",
+      amount: 2,
+      amountMoney: false,
+      rate: 30,
+      appliedRate: 30,
+      value: 60,
+    });
+    expect(norm(unidade.formula ?? "")).toBe("2 × R$ 30,00 = R$ 60,00");
+    expect(unidade.note).toContain("com valor por unidade próprio");
+    expect(unidade.note).not.toContain("Veio de");
+    expect(unidade.reason).toBeNull();
+    // Zerado sempre diz por quê.
+    const semFaixa = commissionExtraMemory({ ...extra, appliedRate: null, value: 0 });
+    expect(semFaixa.formula).toBeNull();
+    expect(semFaixa.note).toContain("Nenhuma faixa foi alcançada no mês");
+    const semValor = commissionExtraMemory({ ...extra, amount: null, value: 0 });
+    expect(semValor.note).toContain("não soma nada no indicador dela");
+  });
+
+  it("adicional: o campo vazio diz o que vai valer", () => {
+    expect(routeExtraRateHint("pct", 50)).toBe("Vazio usa a faixa do mês: 50%.");
+    expect(norm(routeExtraRateHint("per_unit", 30))).toContain("R$ 30,00");
+    expect(norm(routeExtraRateHint("pct", null))).toContain("fica em R$ 0,00");
+    expect(routeExtraRateHint("pct", undefined)).toContain("no mês em que ele for pago");
+    expect(routeExtraBlockedNote(["Fixo"])).toContain('A comissão "Fixo" não multiplica');
+    expect(routeExtraBlockedNote(["Fixo", "Outro"])).toContain('"Fixo" e "Outro"');
+  });
+
+  it("adicional: entra na composição do total, ao lado do bônus", () => {
+    expect(norm(sheetSummaryNote(0, 100, 50, 2650))).toBe(
+      "Comissão R$ 100,00 + Adicional R$ 2.650,00 + Bônus R$ 50,00"
+    );
+    expect(sheetSummaryNote(0, 100, 50)).not.toContain("Adicional");
+    const config: CompPlanConfig = {
+      v: 1,
+      factors: [
+        {
+          id: "f1",
+          label: "Outbound",
+          weightPct: 0,
+          metricKey: "comp_o",
+          money: true,
+          formula: { tokens: [{ kind: "field", ref: "agg:sum:value" }] },
+          sources: [],
+        },
+      ],
+      commissions: [
+        {
+          id: "c",
+          label: "Outbound",
+          triggerFactorId: "f1",
+          basisKind: "factor",
+          basisFactorId: "f1",
+          tierBy: "realized",
+          kind: "pct",
+          tiers: [{ fromPct: 0, ratePct: 10 }],
+        },
+      ],
+    };
+    const bd = computeEntry(
+      config,
+      0,
+      parseCompEntryInputs({ bonuses: [{ id: "b", label: "Extra", amount: 5 }] }),
+      { f1: 1000 },
+      {},
+      null,
+      undefined,
+      [{ blockId: "c", recordId: "r", title: "Hotel", amount: 200, reason: "Atraso" }]
+    );
+    expect(norm(sheetTotalNote(bd))).toContain("Comissão R$ 100,00 + Adicional R$ 20,00 + Bônus R$ 5,00");
+    const linhas = entryMemoryLines(config, bd).map(norm);
+    const i = linhas.findIndex((l) => l.startsWith("Adicional — Hotel"));
+    expect(linhas[i]).toContain("10% × R$ 200,00 = R$ 20,00");
+    expect(linhas[i]).toContain("Motivo: Atraso");
+    expect(linhas[i + 1]).toBe("Bônus: R$ 5,00");
+    expect(linhas.at(-1)).toContain("adicional R$ 20,00");
+  });
+
+  it("adicional: tela e planilha dizem que ele não é uma venda como as outras", () => {
+    expect(detailCommissionTags([{ label: "Outbound", to: "here", extra: true }], false)).toEqual([
+      "Comissão: adicional",
+    ]);
+    expect(
+      detailCommissionTags([{ label: "Outbound", to: "2027-01", extra: true }], true)
+    ).toEqual(["Outbound: janeiro/2027, como adicional"]);
+    expect(detailCommissionNote("Outbound", [{ to: "here", extra: true }, { to: "here" }])).toBe(
+      'A comissão "Outbound" conta diferente deste indicador: 1 registro conta neste mês e 1 registro conta neste mês, como adicional.'
+    );
+    expect(routeDraftNote([{ to: "here", extra: true }], "2026-12")).toBe(
+      "1 registro conta em dezembro/2026, como adicional da comissão."
+    );
   });
 
   it("consequência do que está marcado: diz se a meta muda ou não", () => {

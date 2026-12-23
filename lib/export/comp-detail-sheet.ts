@@ -1,3 +1,6 @@
+// Versão: 1.11 | Data: 22/12/2026
+// v1.11 (22/12/2026): ADICIONAIS da comissão antes dos bônus, e a linha do
+// registro diz quando ele foi pago à parte.
 // Versão: 1.10 | Data: 22/12/2026
 // v1.10 (22/12/2026): COMISSÃO com escolha própria — a linha que só a comissão
 // conta neste mês entra marcada ("só na comissão, fora do subtotal"), a que ela
@@ -58,10 +61,13 @@
 // abas Det-* órfãs são removidas pelo script.
 import {
   bonusRowLabel,
+  commissionExtraMemory,
+  commissionExtraText,
   DETAIL_BACK_NOTE,
   DETAIL_DIVERGE_MARK,
   DETAIL_EMPTY_NOTE,
   SHEET_ONLY_COMMISSION_TAG,
+  SHEET_ONLY_EXTRA_TAG,
   detailCommissionNote,
   detailCommissionTags,
   detailExcludedNote,
@@ -74,6 +80,7 @@ import {
   detailSumPartsNote,
   detailTargetNote,
   detailTierValue,
+  type RouteItem,
 } from "@/lib/comp/commission-label";
 import type {
   CompDetailCommission,
@@ -81,7 +88,7 @@ import type {
   CompDetailMember,
   CompDetailOperand,
 } from "@/lib/comp/detail";
-import { rowCounts, type RouteTarget } from "@/lib/comp/record-routing";
+import { rowCounts } from "@/lib/comp/record-routing";
 import type {
   CompSheetPayloadSheet,
   CompSheetRowKind,
@@ -188,11 +195,11 @@ function pushOperand(
     r.movedFrom && rowCounts(r) ? [r.movedFrom] : []
   );
   if (trazidos.length > 0) push("info", [detailMovedInNote(trazidos)]);
-  const porComissao = new Map<string, RouteTarget[]>();
+  const porComissao = new Map<string, RouteItem[]>();
   for (const c of operand.rows.flatMap((r) => r.commissions))
-    porComissao.set(c.label, [...(porComissao.get(c.label) ?? []), c.to]);
-  for (const [label, to] of porComissao)
-    push("info", [detailCommissionNote(label, to)]);
+    porComissao.set(c.label, [...(porComissao.get(c.label) ?? []), c]);
+  for (const [label, items] of porComissao)
+    push("info", [detailCommissionNote(label, items)]);
   push("detailHeader", detailHeaderCells(operand.valueLabel, merged));
   for (const r of operand.rows) {
     const conta = rowCounts(r);
@@ -205,7 +212,11 @@ function pushOperand(
         ? detailCommissionTags(r.commissions, r.commissions.length > 1).map((t) =>
             t.charAt(0).toLowerCase() + t.slice(1)
           )
-        : [SHEET_ONLY_COMMISSION_TAG]),
+        : [
+            r.commissions.some((c) => c.to === "here" && !c.extra)
+              ? SHEET_ONLY_COMMISSION_TAG
+              : SHEET_ONLY_EXTRA_TAG,
+          ]),
     ];
     push(money ? "detailRowMoney" : "detailRow", [
       r.date,
@@ -317,7 +328,19 @@ export function compDetailSheets(
       // ENTRA no total do mês. Sem estas linhas a aba fechava com um "Total"
       // que incluía um valor ausente da aba inteira — no documento onde a
       // pessoa vai justamente conferir. Mesma ordem da aba do mês.
-      if (plan.bonuses.length > 0) push("blank", []);
+      // Os adicionais da comissão vêm antes, como na aba do mês.
+      if (plan.extras.length + plan.bonuses.length > 0) push("blank", []);
+      for (const x of plan.extras) {
+        push("bonus", [
+          commissionExtraMemory(x).label,
+          "",
+          "",
+          "",
+          "",
+          x.value,
+          commissionExtraText(x),
+        ]);
+      }
       for (const b of plan.bonuses) {
         push("bonus", [bonusRowLabel(b.label), "", "", "", "", b.amount, ""]);
       }

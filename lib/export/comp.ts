@@ -1,3 +1,5 @@
+// Versão: 1.4 | Data: 22/12/2026
+// v1.4 (22/12/2026): linha "Adicional" por registro pago à parte da comissão.
 // Versão: 1.3 | Data: 27/08/2026
 // v1.3: o CSV deixa de ser byte-idêntico à v1.0 (pino atualizado de propósito).
 // Ele é lido pelas MESMAS pessoas que leem a planilha — RH e colaborador — mas
@@ -26,6 +28,7 @@
 // (lib/comp/commission-label.ts, dono único dos textos). Sanitização contra
 // CSV injection fica no buildCsv/sanitizeCsvCell — aqui as células saem cruas.
 import {
+  commissionExtraText,
   commissionMemory,
   sheetCommissionSumNote,
   sheetFactorNote,
@@ -98,7 +101,8 @@ export function statementBreakdown(
     computed?.realized ?? {},
     input.targets,
     input.entry.responsible_id,
-    input.targetRates
+    input.targetRates,
+    computed?.extras
   );
   return { breakdown, inputs };
 }
@@ -188,6 +192,11 @@ function compStatementCells(input: CompStatementInput): ReportCell[][] {
   rows.push(
     row("Base variável", "", null, null, null, breakdown.base, SHEET_BASE_NOTE)
   );
+  for (const x of breakdown.commissionExtras) {
+    rows.push(
+      row("Adicional", x.title, null, null, null, x.value, commissionExtraText(x))
+    );
+  }
   for (const b of inputs.bonuses) {
     rows.push(row("Bônus", b.label, null, null, null, b.amount, ""));
   }

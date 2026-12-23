@@ -117,6 +117,29 @@ describe("mirror builders", () => {
     // total = 300 + 400 + 1750 = 2450.
     expect(values.custom__rem_comissao).toBe("1750");
     expect(values.core__value).toBe("2450");
+    // Adicional da comissão (3% de 1000): entra na comissão publicada, senão
+    // base + comissão + bônus não fechariam com o total.
+    const comExtra = mirrorFormValues({
+      config: cfg,
+      breakdown: computeEntry(
+        cfg,
+        1000,
+        parseCompEntryInputs({}),
+        { f_a: 50000, f_b: 10 },
+        { f_a: 100000, f_b: 10 },
+        null,
+        undefined,
+        [{ blockId: "perc", recordId: "x", title: "Hotel", amount: 1000 }]
+      ),
+      planName: "P",
+      memberName: "M",
+      responsibleId: "r",
+      year: 2026,
+      month: 7,
+      lastDay: 31,
+    });
+    expect(comExtra.custom__rem_comissao).toBe("1780");
+    expect(comExtra.core__value).toBe("2480");
   });
 
   it("pesos TODOS zerados (payout só por comissão) ⇒ média SIMPLES dos atingimentos", () => {

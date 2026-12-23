@@ -202,6 +202,36 @@ describe("compStatementRows", () => {
     );
     const bonus = rowBy(rows, "Bônus", "Aceleração")!;
     expect(bonus[7]).toBe("200");
+    // Adicional da comissão: linha própria logo antes do bônus, com a conta.
+    const comExtra = compStatementRows(
+      statement({
+        config: configA,
+        entry: {
+          ...entryA,
+          inputs: { bonuses: [{ id: "b1", label: "Aceleração", amount: 200 }] },
+          computed: {
+            ...entryA.computed,
+            extras: [
+              {
+                blockId: "premio",
+                recordId: "x",
+                title: "Hotel",
+                from: "2026-07",
+                amount: 2,
+                reason: "Atraso",
+              },
+            ],
+          },
+        },
+      })
+    );
+    const adicional = rowBy(comExtra, "Adicional", "Hotel")!;
+    expect(adicional[7]).toBe("25");
+    expect(norm(adicional[8])).toContain("2 × R$ 12,50 = R$ 25,00");
+    expect(adicional[8]).toContain("Motivo: Atraso");
+    expect(comExtra.map((r) => r[2]).indexOf("Bônus")).toBe(
+      comExtra.map((r) => r[2]).indexOf("Adicional") + 1
+    );
     const total = rowBy(rows, "Total")!;
     expect(total[7]).toBe("1234,5");
     expect(total[8]).toBe("Total definido manualmente");

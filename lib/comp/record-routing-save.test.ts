@@ -244,6 +244,40 @@ describe("saveRecordRouting", () => {
     expect(res.recalculated).toEqual(["2026-11", "2026-12"]);
   });
 
+  it("adicional: motivo e taxa entram limpos; o que não é da comissão marcada cai", async () => {
+    const { save, writes } = setup([entry(2026, 11), entry(2026, 12)]);
+    const res = await save([
+      {
+        recordId: A,
+        to: "2026-12",
+        factorIds: [],
+        extra: { reason: " Venda  atrasada ", rates: { c_v: 12.5, c_x: 9 } },
+      },
+      { recordId: B, to: "2026-12", factorIds: [], extra: { rates: { c_v: "50" as never } } },
+    ]);
+    expect(writes.map((w) => w.row.inputs)).toEqual([
+      {
+        ...parseCompEntryInputs(null),
+        commissionRoutes: { c_v: { [A]: "2026-12", [B]: "2026-12" } },
+        commissionExtras: {
+          c_v: { [A]: { reason: "Venda atrasada", rate: 12.5 }, [B]: {} },
+        },
+      },
+    ]);
+    expect(res.recalculated).toEqual(["2026-11", "2026-12"]);
+  });
+
+  it("adicional com porcentagem fora do limite é recusado, sem gravar", async () => {
+    for (const rate of [-1, 1001]) {
+      const { save, writes } = setup([entry(2026, 11)]);
+      const res = await save([
+        { recordId: A, to: "here", factorIds: [], extra: { rates: { c_v: rate } } },
+      ]);
+      expect(res).toMatchObject({ ok: false, message: expect.stringContaining("entre 0 e 1000") });
+      expect(writes).toHaveLength(0);
+    }
+  });
+
   it("indicador ou comissão de fora do plano não entra; sem nada que valha, não grava", async () => {
     const { save, queries } = setup([entry(2026, 11)]);
     const res = await save([

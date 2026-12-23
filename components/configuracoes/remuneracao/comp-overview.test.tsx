@@ -58,6 +58,7 @@ vi.mock("@/app/(app)/operacao/remuneracao/detail-actions", () => ({
     vigencia: null,
     commissions: [],
     impact: {},
+    extras: [],
     detail: {
       factorId: "reunioes",
       label: "Reuniões",

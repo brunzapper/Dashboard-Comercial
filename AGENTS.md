@@ -1631,7 +1631,18 @@ This version has breaking changes — APIs, conventions, and file structure may 
   `ownRecords` e mudar SÓ o indicador FIXA a comissão onde estava
   (`applyRouteChanges`). A tela lista comissões e indicadores AFETADOS de fato
   (`impact` do servidor), com as comissões marcadas e os indicadores não; não
-  volte ao "todos × só este" nem marque indicador por padrão. A listagem NÃO
+  volte ao "todos × só este" nem marque indicador por padrão.
+  **Adicional da comissão (22/12/2026):** `inputs.commissionExtras[blockId]`
+  (`{ id: { reason?, rate? } }`, na ORIGEM, SEMPRE com o mês em
+  `commissionRoutes`) tira o registro da base e da faixa do bloco e o paga em
+  linha própria ANTES do bônus, com conta e motivo dele. O engine mede cada um
+  sozinho → `computed.extras` → 8º parâmetro do `computeEntry`; todo call site
+  novo o passa (guarda em `model.test.ts`), senão o total sai menor calado.
+  Só em `commissionTakesExtra`; `overrides.commission` não o alcança;
+  `comp:comissao` e `rem_comissao` o incluem. Frase SÓ de
+  `commissionExtraMemory`; na planilha é o kind `bonus` já existente (sem
+  republicar o `.gs`). NUNCA some o adicional à linha da comissão: separá-lo do
+  resto é o motivo de ele existir. A listagem NÃO
   esconde quem não conta (é ela que permite desfazer): `rowCounts` decide Σ e
   contagem. Caminho à vista = `records-button.tsx` (grade e cards) — não volte a
   escondê-lo no hover.

@@ -1,3 +1,5 @@
+// Versão: 1.1 | Data: 22/12/2026
+// v1.1 (22/12/2026): o total inclui os adicionais da comissão.
 // Versão: 1.0 | Data: 02/08/2026
 // Visão de IMPRESSÃO do relatório de Remuneração ("Exportar PDF" = impressão
 // do navegador; sem lib de PDF). Portal em document.body com [data-print-root]
@@ -78,7 +80,8 @@ export function CompReportPrint(props: {
           computed?.realized ?? {},
           c.targets,
           c.entry.responsible_id,
-          c.targetRates
+          c.targetRates,
+          computed?.extras
         );
         map.set(c.key, { total: breakdown.total });
       }

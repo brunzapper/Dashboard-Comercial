@@ -1,3 +1,9 @@
+// Versão: 1.19 | Data: 22/12/2026
+// v1.19 (22/12/2026): ADICIONAL DA COMISSÃO — a conta e a explicação dele
+// (commissionExtraMemory/commissionExtraText, iguais em tela, PDF, CSV e
+// planilha), a parcela nas composições do total e as frases de quem o marca
+// (ROUTE_EXTRA_*, routeExtraRate*). As de destino passaram a receber RouteItem:
+// "conta em dezembro" e "conta em dezembro, como adicional" são coisas diferentes.
 // Versão: 1.18 | Data: 22/12/2026
 // v1.18 (22/12/2026): a COMISSÃO pode contar registros à parte do indicador —
 // frase e etiqueta de quem difere (detailCommissionNote/detailCommissionTags),
@@ -103,6 +109,7 @@ import type { RouteTarget } from "./record-routing";
 import type {
   CompBreakdown,
   CompCommissionBlockBreakdown,
+  CompCommissionExtraBreakdown,
   CompFactor,
   CompFactorBreakdown,
   CompPlanConfig,
@@ -149,6 +156,64 @@ export function commissionMemory(
  */
 export const COMMISSION_OWN_RECORDS_NOTE =
   "esta comissão conta registros diferentes dos do indicador";
+
+/** Um adicional pronto para ler: de quem é, a conta e por que está à parte. */
+export interface CommissionExtraMemory {
+  /** "Adicional — Hotel Serra Azul". */
+  label: string;
+  /** "50% × R$ 5.300,00 = R$ 2.650,00"; null quando não há o que multiplicar. */
+  formula: string | null;
+  /** De qual comissão, com que taxa e de que mês ele veio. */
+  note: string;
+  /** O motivo digitado por quem marcou. */
+  reason: string | null;
+}
+
+export function commissionExtraMemory(
+  x: CompCommissionExtraBreakdown
+): CommissionExtraMemory {
+  const pct = x.kind === "pct";
+  const quem = `Pago à parte da comissão "${x.blockLabel}"`;
+  const base = {
+    label: `Adicional — ${x.title}`,
+    reason: x.reason ?? null,
+  };
+  const veio = x.from ? ` Veio de ${detailMonthText(x.from)}.` : "";
+  // Falha na leitura, registro que deixou de atender às condições ou sem valor:
+  // os três chegam aqui como "nada a multiplicar".
+  if (!x.amount)
+    return {
+      ...base,
+      formula: null,
+      note: `${quem}, mas o registro não soma nada no indicador dela: ${fmtMoneyBRL(0)}.${veio}`,
+    };
+  if (x.appliedRate == null)
+    return {
+      ...base,
+      formula: null,
+      note: `${quem}. Nenhuma faixa foi alcançada no mês e ele não tem ${pct ? "porcentagem própria" : "valor próprio"}: ${fmtMoneyBRL(0)}.${veio}`,
+    };
+  const qtd = x.amountMoney ? fmtMoneyBRL(x.amount) : fmtNumBR(x.amount);
+  const taxa =
+    x.rate == null
+      ? "com a mesma faixa do mês"
+      : pct
+        ? "com porcentagem própria"
+        : "com valor por unidade próprio";
+  return {
+    ...base,
+    formula: pct
+      ? `${fmtNumBR(x.appliedRate)}% × ${qtd} = ${fmtMoneyBRL(x.value)}`
+      : `${qtd} × ${fmtMoneyBRL(x.appliedRate)} = ${fmtMoneyBRL(x.value)}`,
+    note: `${quem}, ${taxa}.${veio}`,
+  };
+}
+
+/** A mesma explicação numa linha só (planilha, CSV e memória da linha). */
+export function commissionExtraText(x: CompCommissionExtraBreakdown): string {
+  const { formula, note, reason } = commissionExtraMemory(x);
+  return `${formula ? `${formula} — ` : ""}${note}${reason ? ` Motivo: ${reason}` : ""}`;
+}
 
 function blockMemory(cb: CompCommissionBlockBreakdown): CommissionMemory {
   const memberTiers = cb.memberTiersApplied;
@@ -263,6 +328,8 @@ export function entryMemoryLines(
         : `Comissão (soma): ${fmtMoneyBRL(comm.value)}`
     );
   }
+  for (const x of breakdown.commissionExtras)
+    lines.push(`${commissionExtraMemory(x).label}: ${commissionExtraText(x)}`);
   if (breakdown.bonusTotal !== 0) {
     lines.push(`Bônus: ${fmtMoneyBRL(breakdown.bonusTotal)}`);
   }
@@ -284,6 +351,8 @@ export function entryMemoryLines(
       terms.push(`fatores ${fmtMoneyBRL(breakdown.factorsTotal)}`);
     const commValue = comm?.value ?? 0;
     if (commValue !== 0) terms.push(`comissão ${fmtMoneyBRL(commValue)}`);
+    if (breakdown.extrasTotal !== 0)
+      terms.push(`adicional ${fmtMoneyBRL(breakdown.extrasTotal)}`);
     if (breakdown.bonusTotal !== 0)
       terms.push(`bônus ${fmtMoneyBRL(breakdown.bonusTotal)}`);
     if (terms.length >= 2 && breakdown.total != null) {
@@ -377,6 +446,7 @@ export const SHEET_LEGEND: readonly (readonly [string, string])[] = [
   ["Valor (R$)", "Quanto o indicador gerou em reais."],
   ["Comissão", "Prêmio por faixa, escolhida pelo atingimento ou pelo realizado."],
   ["Base variável", "Valor de referência que multiplica os indicadores. Não é somada ao total."],
+  ["Adicional", "Registro pago à parte da conta padrão da comissão, com cálculo e motivo próprios."],
   ["Bônus", "Valores avulsos lançados pela gestão."],
   ["Memória de cálculo", "A conta que levou ao valor daquela linha."],
   ["—", "Não se aplica a esta linha."],
@@ -460,12 +530,14 @@ export function bonusRowLabel(label: string): string {
 export function sheetSummaryNote(
   factors: number,
   commission: number | null,
-  bonus: number
+  bonus: number,
+  extras = 0
 ): string {
   const terms: string[] = [];
   if (factors !== 0) terms.push(`Fatores ${fmtMoneyBRL(factors)}`);
   if (commission != null && commission !== 0)
     terms.push(`Comissão ${fmtMoneyBRL(commission)}`);
+  if (extras !== 0) terms.push(`Adicional ${fmtMoneyBRL(extras)}`);
   if (bonus !== 0) terms.push(`Bônus ${fmtMoneyBRL(bonus)}`);
   return terms.length >= 2 ? terms.join(" + ") : "";
 }
@@ -637,23 +709,37 @@ function targetText(to: RouteTarget): string | null {
   return to === "here" ? "neste mês" : `em ${detailMonthText(to)}`;
 }
 
+/** Onde um registro conta e se é como adicional da comissão. */
+export interface RouteItem {
+  to: RouteTarget;
+  extra?: boolean;
+}
+
 /** "1 registro não conta e 2 registros contam em janeiro/2027" (sem ponto). */
 function countByTarget(
-  targets: RouteTarget[],
-  text: (to: RouteTarget, one: boolean) => string
+  items: RouteItem[],
+  text: (item: RouteItem, one: boolean) => string
 ): string {
-  const counts = new Map<RouteTarget, number>();
-  for (const t of targets) counts.set(t, (counts.get(t) ?? 0) + 1);
+  const counts = new Map<string, { item: RouteItem; n: number }>();
+  for (const item of items) {
+    const key = `${item.to}${item.extra ? "+" : ""}`;
+    counts.set(key, { item, n: (counts.get(key)?.n ?? 0) + 1 });
+  }
   return joinPt(
-    [...counts]
+    [...counts.values()]
       // Quem conta aqui, quem não conta e, por último, os meses em ordem.
-      .sort(([a], [b]) => {
-        const rank = (t: RouteTarget) => (t === "here" ? 0 : t === "none" ? 1 : 2);
-        return rank(a) - rank(b) || a.localeCompare(b);
+      .sort(({ item: a }, { item: b }) => {
+        const rank = ({ to }: RouteItem) =>
+          to === "here" ? 0 : to === "none" ? 1 : 2;
+        return (
+          rank(a) - rank(b) ||
+          a.to.localeCompare(b.to) ||
+          Number(a.extra ?? false) - Number(b.extra ?? false)
+        );
       })
       .map(
-        ([to, n]) =>
-          `${n === 1 ? "1 registro" : `${fmtNumBR(n)} registros`} ${text(to, n === 1)}`
+        ({ item, n }) =>
+          `${n === 1 ? "1 registro" : `${fmtNumBR(n)} registros`} ${text(item, n === 1)}`
       )
   );
 }
@@ -663,12 +749,12 @@ function countByTarget(
  * por registro). Vale para os dois lados: tanto faz se quem saiu do padrão foi a
  * comissão ou o indicador.
  */
-export function detailCommissionNote(label: string, targets: RouteTarget[]): string {
-  const quem = countByTarget(targets, (to, one) => {
+export function detailCommissionNote(label: string, items: RouteItem[]): string {
+  const quem = countByTarget(items, ({ to, extra }, one) => {
     const onde = targetText(to);
     return onde == null
       ? one ? "não conta" : "não contam"
-      : `${one ? "conta" : "contam"} ${onde}`;
+      : `${one ? "conta" : "contam"} ${onde}${extra ? ", como adicional" : ""}`;
   });
   return `A comissão "${label}" conta diferente deste indicador: ${quem}.`;
 }
@@ -678,13 +764,14 @@ export function detailCommissionNote(label: string, targets: RouteTarget[]): str
  * indicador. O nome da comissão só entra quando há mais de uma a distinguir.
  */
 export function detailCommissionTags(
-  commissions: { label: string; to: RouteTarget }[],
+  commissions: (RouteItem & { label: string })[],
   named: boolean
 ): string[] {
-  return commissions.map(({ label, to }) => {
+  return commissions.map(({ label, to, extra }) => {
     const quem = named ? label : "Comissão";
-    if (to === "here") return `${quem}: neste mês`;
-    return `${quem}: ${to === "none" ? "não conta" : detailMonthText(to)}`;
+    if (to === "here") return `${quem}: ${extra ? "adicional" : "neste mês"}`;
+    if (to === "none") return `${quem}: não conta`;
+    return `${quem}: ${detailMonthText(to)}${extra ? ", como adicional" : ""}`;
   });
 }
 
@@ -698,6 +785,8 @@ export function detailElsewhereNote(labels: string[]): string {
 
 /** Marca, na planilha, da linha que só a comissão conta neste mês. */
 export const SHEET_ONLY_COMMISSION_TAG = "só na comissão, fora do subtotal";
+/** Idem, para quem a comissão paga como adicional. */
+export const SHEET_ONLY_EXTRA_TAG = "adicional da comissão, fora do subtotal";
 
 /** Etiqueta de quem está na lista só porque uma comissão o trouxe. */
 export function detailOnlyCommissionTag(origin: string): string {
@@ -745,7 +834,9 @@ export function routeIntroNote(
   ym: string,
   apurado: string,
   /** O plano tem comissão que pode contar registros à parte do indicador? */
-  hasCommissions = false
+  hasCommissions = false,
+  /** Alguma comissão do plano aceita pagar um registro como adicional? */
+  hasExtras = false
 ): string {
   const quais =
     ym === apurado
@@ -754,17 +845,22 @@ export function routeIntroNote(
   const onde = hasCommissions
     ? " Antes de aplicar, você marca se muda só a comissão ou também os indicadores e a meta."
     : "";
-  return `${quais} Se algum não deve contar, ou deve contar em outro mês, mude em "Conta em" e aplique.${onde}`;
+  const adicional = hasExtras
+    ? ` Para pagar um registro à parte dos outros, com cálculo e motivo próprios, escolha "${ROUTE_EXTRA_CHOICE}".`
+    : "";
+  return `${quais} Se algum não deve contar, ou deve contar em outro mês, mude em "Conta em" e aplique.${adicional}${onde}`;
 }
 
 /** O que foi escolhido na tela e ainda não vale (um destino por registro). */
-export function routeDraftNote(targets: RouteTarget[], ym: string): string {
-  if (targets.length === 0) return "";
-  const quem = countByTarget(targets, (to, one) => {
-    if (to === "here")
-      return `${one ? "volta" : "voltam"} a contar em ${detailMonthText(ym)}`;
+export function routeDraftNote(items: RouteItem[], ym: string): string {
+  if (items.length === 0) return "";
+  const quem = countByTarget(items, ({ to, extra }, one) => {
     if (to === "none") return one ? "não conta" : "não contam";
-    return `${one ? "conta" : "contam"} em ${detailMonthText(to)}`;
+    const mes = detailMonthText(to === "here" ? ym : to);
+    if (extra)
+      return `${one ? "conta" : "contam"} em ${mes}, como adicional da comissão`;
+    if (to === "here") return `${one ? "volta" : "voltam"} a contar em ${mes}`;
+    return `${one ? "conta" : "contam"} em ${mes}`;
   });
   return `${quem}.`;
 }
@@ -773,6 +869,50 @@ export const ROUTE_COMMISSIONS_TITLE = "Comissões";
 export const ROUTE_COMMISSIONS_HINT = "Muda o que a pessoa recebe.";
 export const ROUTE_FACTORS_TITLE = "Indicadores";
 export const ROUTE_FACTORS_HINT = "Muda o realizado, a meta batida e o atingimento.";
+
+/** A opção do "Conta em" que separa o registro da conta padrão. */
+export const ROUTE_EXTRA_CHOICE = "Adicional da comissão";
+export const ROUTE_EXTRA_CHOICE_HINT =
+  "Pago à parte dos outros, em linha própria perto do bônus.";
+export const ROUTE_EXTRA_LABEL = "Pagar como adicional, à parte dos outros registros";
+export const ROUTE_EXTRA_HINT =
+  "Sai da conta padrão da comissão e ganha uma linha própria perto do bônus, com o cálculo dele e o motivo.";
+export const ROUTE_EXTRA_REASON_LABEL = "Motivo (aparece ao lado do valor)";
+export const ROUTE_EXTRA_REASON_PLACEHOLDER =
+  "Ex.: venda de novembro confirmada só em dezembro";
+/** Vários registros escolhidos, cada um com o seu: vazio não apaga nenhum. */
+export const ROUTE_EXTRA_MIXED = "Cada um tem o seu; escreva para trocar todos";
+/** Acima dos adicionais do mês, no painel de registros. */
+export const DETAIL_EXTRAS_TITLE = "Pagos à parte neste mês (adicional)";
+
+export function routeExtraRateLabel(kind: "pct" | "per_unit", label: string): string {
+  return kind === "pct"
+    ? `Porcentagem em "${label}"`
+    : `Valor por unidade em "${label}" (R$)`;
+}
+
+/**
+ * O que acontece com o campo da taxa vazio. `rate` é a da faixa do mês em tela;
+ * undefined = o registro vai para outro mês, cuja faixa ainda não se sabe.
+ */
+export function routeExtraRateHint(
+  kind: "pct" | "per_unit",
+  rate: number | null | undefined
+): string {
+  if (rate === undefined)
+    return "Vazio usa a faixa que a pessoa atingir no mês em que ele for pago.";
+  if (rate == null)
+    return `Nenhuma faixa foi alcançada neste mês: vazio, o adicional fica em ${fmtMoneyBRL(0)}.`;
+  return `Vazio usa a faixa do mês: ${kind === "pct" ? `${fmtNumBR(rate)}%` : fmtMoneyBRL(rate)}.`;
+}
+
+/** Comissão marcada que não tem como separar um registro. */
+export function routeExtraBlockedNote(labels: string[]): string {
+  const aspas = joinPt(labels.map((l) => `"${l}"`));
+  return labels.length === 1
+    ? `A comissão ${aspas} não multiplica o valor de cada registro, então nela não há adicional: ele conta junto com os outros.`
+    : `As comissões ${aspas} não multiplicam o valor de cada registro, então nelas não há adicional: ele conta junto com os outros.`;
+}
 
 /** Quantos dos registros escolhidos entram neste item; null = todos. */
 export function routeItemCount(affected: number, chosen: number): string | null {
@@ -928,6 +1068,8 @@ export function sheetTotalNote(breakdown: CompBreakdown): string {
     terms.push(`Fatores ${fmtMoneyBRL(breakdown.factorsTotal)}`);
   const commValue = breakdown.commission?.value ?? 0;
   if (commValue !== 0) terms.push(`Comissão ${fmtMoneyBRL(commValue)}`);
+  if (breakdown.extrasTotal !== 0)
+    terms.push(`Adicional ${fmtMoneyBRL(breakdown.extrasTotal)}`);
   if (breakdown.bonusTotal !== 0)
     terms.push(`Bônus ${fmtMoneyBRL(breakdown.bonusTotal)}`);
   return terms.length >= 2 ? terms.join(" + ") : "";

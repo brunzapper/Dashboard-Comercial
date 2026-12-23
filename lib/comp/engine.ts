@@ -1,3 +1,8 @@
+// Versão: 2.3 | Data: 22/12/2026
+// v2.3 (22/12/2026): ADICIONAIS DA COMISSÃO. A quantidade padrão do bloco pula os
+// registros marcados (commissionRoute → extras) e cada um é medido sozinho, com
+// as mesmas condições do indicador e da pessoa; vai para `computed.extras` com
+// título, motivo e taxa, e o dinheiro sai de computeEntry como parcela própria.
 // Versão: 2.2 | Data: 22/12/2026
 // v2.2 (22/12/2026): COMISSÃO com escolha própria de registros. Depois dos
 // indicadores, cada bloco com escolha que o separa do indicador consulta a
@@ -117,11 +122,13 @@ import {
   commissionOriginKey,
   derivedOriginKey,
   derivedSourceFactorIds,
+  evaluateDerived,
   isDerivedFactor,
   parseCompEntryInputs,
   parseCompPlanConfig,
   resolveOperationMembers,
   ymKey,
+  type CompComputedExtra,
   type CompComputedRaw,
   type CompFactor,
   type CompPlanConfig,
@@ -413,6 +420,31 @@ export async function loadTargetsByMember(
   return out;
 }
 
+/** Ids por consulta: a lista vai na URL do GET do PostgREST. */
+const TITLE_IDS_CHUNK = 100;
+
+/**
+ * Nome dos registros pagos como adicional, para a linha dizer de quem é o valor.
+ * Quem não volta (excluído, na lixeira) fica sem nome aqui e sem valor na conta.
+ */
+async function loadRecordTitles(
+  supabase: SupabaseClient,
+  recordIds: string[]
+): Promise<Map<string, string>> {
+  const ids = [...new Set(recordIds)];
+  const out = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += TITLE_IDS_CHUNK) {
+    const { data } = await supabase
+      .from("records")
+      .select("id, title")
+      .in("id", ids.slice(i, i + TITLE_IDS_CHUNK))
+      .is("deleted_at", null);
+    for (const r of (data ?? []) as { id: string; title: string | null }[])
+      out.set(r.id, r.title?.trim() || "Registro sem nome");
+  }
+  return out;
+}
+
 /**
  * Recomputa o mês do plano: uma consulta runCalculatedWidget por membro×fator
  * (serializada pelo task-limiter compartilhado), snapshot CRU + total efetivo
@@ -534,6 +566,13 @@ export async function recomputePlanMonth(
   const entryByMember = new Map(entries.map((e) => [e.responsible_id, e]));
   const movesOf = movesByMember(moves);
   const ym = ymKey(opts.year, opts.month);
+  const memberIds = new Set(members.map((m) => m.id));
+  const titleById = await loadRecordTitles(
+    supabase,
+    moves
+      .filter((m) => m.extra && m.to === ym && memberIds.has(m.memberId))
+      .map((m) => m.recordId)
+  );
 
   // Uma consulta por membro×fator; falha de UMA célula isola (realized null +
   // errors[fid]) — os demais fatores do membro seguem valendo.
@@ -545,11 +584,14 @@ export async function recomputePlanMonth(
         factorRoute({ inputs: memberInputs, moves: memberMoves, factorId, ym });
       const realized: Record<string, number | null> = {};
       const errors: Record<string, string> = {};
-      // Consulta do realizado de UM indicador de registros com a rota dada (a
-      // dele, a do derivado que o lê como origem, ou a de uma comissão).
-      const queryFactor = async (
+      // Consulta do realizado de UM indicador de registros: a pessoa e as
+      // condições dele, mais o recorte de registros pedido (`own`) e os trazidos
+      // de outro mês (`brought`).
+      const runFactor = async (
         factor: CompFactor,
-        route: FactorRoute
+        own: WidgetFilter[],
+        brought: string[],
+        range = period
       ): Promise<{ value: number | null } | { error: string }> => {
         const scope = memberScopeFor(factor, member.id, canon, nameById);
         if ("error" in scope) return { error: scope.error };
@@ -562,11 +604,10 @@ export async function recomputePlanMonth(
         const filters: WidgetFilter[] = [
           ...(factor.filters ?? []),
           ...(single ? scope.alternatives[0] : []),
-          ...skipRecordFilters(route),
+          ...own,
         ];
         // Trazidos de outro mês: uma parcela por alternativa de crédito, com as
         // mesmas condições — registro que deixou de atendê-las não conta.
-        const brought = routeIncludeIds(route);
         const extraLegs =
           brought.length === 0
             ? []
@@ -586,7 +627,7 @@ export async function recomputePlanMonth(
             filters,
             ...(single ? {} : { filterAlternatives: scope.alternatives }),
             ...(extraLegs.length > 0 ? { extraLegs } : {}),
-            period,
+            period: range,
             correspondences,
             currencyMode: "fixed",
             currencyCode: "BRL",
@@ -600,6 +641,10 @@ export async function recomputePlanMonth(
           return { error: e instanceof Error ? e.message : "Falha na consulta." };
         }
       };
+      // Com a rota dada: a do próprio indicador, a do derivado que o lê como
+      // origem, ou a de uma comissão.
+      const queryFactor = (factor: CompFactor, route: FactorRoute) =>
+        runFactor(factor, skipRecordFilters(route), routeIncludeIds(route));
       await Promise.all(
         config.factors.filter((factor) => !isDerivedFactor(factor)).map((factor) =>
           runLimited(async () => {
@@ -658,7 +703,7 @@ export async function recomputePlanMonth(
             const base = routeOf(factorId);
             const route = commissionRoute({
               moves: memberMoves,
-              commissionId: block.id,
+              block,
               base,
               ym,
             });
@@ -682,12 +727,64 @@ export async function recomputePlanMonth(
           })
         )
       );
+      // Adicionais: quanto CADA registro marcado soma sozinho no indicador que a
+      // comissão paga. Quem veio de outro mês é buscado sem recorte de data.
+      const extras = await Promise.all(
+        (config.commissions ?? []).flatMap((block, i) => {
+          const factor = config.factors.find((f) => f.id === block.basisFactorId);
+          if (!factor) return [];
+          const route = commissionRoute({
+            moves: memberMoves,
+            block,
+            base: routeOf(factor.id),
+            ym,
+          });
+          return [...(route.extras ?? [])].map(
+            async ([recordId, extra]): Promise<CompComputedExtra> => {
+              const from = route.movedIn.get(recordId);
+              const seen = new Map<string, number | null>();
+              await Promise.all(
+                (isDerivedFactor(factor)
+                  ? derivedSourceFactorIds(factor)
+                  : [factor.id]
+                ).map((originId) =>
+                  runLimited(async () => {
+                    const origin = config.factors.find((f) => f.id === originId);
+                    if (!origin || isDerivedFactor(origin)) return;
+                    const res = await runFactor(
+                      origin,
+                      [onlyRecordsFilter([recordId])],
+                      [],
+                      from ? anyMonthPeriod(period) : period
+                    );
+                    if ("error" in res) {
+                      errors[commissionErrorKey(block.id)] = `${commissionLabel(block, i)}: ${res.error}`;
+                      queryErrors += 1;
+                    } else seen.set(originId, res.value);
+                  })
+                )
+              );
+              return {
+                ...extra,
+                blockId: block.id,
+                recordId,
+                title: titleById.get(recordId) ?? "Registro não encontrado",
+                ...(from ? { from } : {}),
+                amount: isDerivedFactor(factor)
+                  ? evaluateDerived(config, factor, (id) => seen.get(id) ?? null)
+                  : (seen.get(factor.id) ?? null),
+              };
+            }
+          );
+        })
+      );
       const computed: CompComputedRaw = {
         v: 1,
         at: nowIso,
         ref, // janela apurada (== opts.year/month sem apuração deslocada)
         realized,
         ...(Object.keys(errors).length > 0 ? { errors } : {}),
+        ...(extras.length > 0 ? { extras } : {}),
       };
       return { member, computed };
     })
@@ -703,7 +800,8 @@ export async function recomputePlanMonth(
       computed.realized,
       targetsByMember.get(member.id) ?? {},
       member.id,
-      targetRates
+      targetRates,
+      computed.extras
     );
     // Update NUNCA toca inputs/base_amount (overrides sobrevivem ao recompute);
     // insert novo carimba org (WITH CHECK falha alto em org errada).

@@ -1,3 +1,6 @@
+// Versão: 1.2 | Data: 22/12/2026
+// v1.2: ADICIONAL — conta no destino fora da conta padrão, com destino sempre
+// gravado; e só some quando alguém diz, nunca por mexer no indicador.
 // Versão: 1.1 | Data: 22/12/2026
 // v1.1: a COMISSÃO com escolha própria — acompanha o indicador até alguém dizer
 // o contrário, e mudar um sem marcar o outro nunca arrasta o outro junto.
@@ -493,7 +496,7 @@ describe("rota de uma comissão", () => {
     });
     return {
       factor,
-      commission: commissionRoute({ moves, commissionId: "c_v", base: factor, ym }),
+      commission: commissionRoute({ moves, block: SOBRE_VENDAS, base: factor, ym }),
     };
   };
   const own = (to: string, over: Partial<RecordMove> = {}): RecordMove => ({
@@ -544,6 +547,37 @@ describe("rota de uma comissão", () => {
     expect(routeIncludeIds(commission)).toEqual([B]);
     expect(new Set(routeSkipIds(commission))).toEqual(new Set([A, B]));
   });
+
+  it("adicional: conta no destino, mas fora da conta padrão", () => {
+    const extra = { reason: "Atraso" };
+    const moves = [own(DEZ, { extra })];
+    const { commission, factor } = route(moves, DEZ);
+    expect(commission.extras).toEqual(new Map([[A, extra]]));
+    expect(commission.movedIn.get(A)).toBe(NOV);
+    // Pulado na janela (se a data for corrigida) e fora dos somados pelo id.
+    expect(routeSkipIds(commission)).toEqual([A]);
+    expect(routeIncludeIds(commission)).toEqual([]);
+    expect(routeSkipIds(factor)).toEqual([]);
+    // Na origem ele só deixou de contar.
+    expect(route(moves, NOV).commission.extras).toBeUndefined();
+    expect(routeSkipIds(route(moves, NOV).commission)).toEqual([A]);
+  });
+
+  it("adicional no próprio mês: sai da conta padrão sem ir a lugar nenhum", () => {
+    const { commission } = route([own(NOV, { extra: {} })], NOV);
+    expect(commission.extras?.has(A)).toBe(true);
+    expect(commission.movedIn.has(A)).toBe(false);
+    expect(routeSkipIds(commission)).toEqual([A]);
+  });
+
+  it("comissão que virou valor fixo volta a contar o registro como os outros", () => {
+    const moves = [own(DEZ, { extra: {} })];
+    const factor = factorRoute({ inputs: null, moves, factorId: "f_v", ym: DEZ });
+    const fixa = { ...SOBRE_VENDAS, kind: "flat" as const };
+    const commission = commissionRoute({ moves, block: fixa, base: factor, ym: DEZ });
+    expect(commission.extras).toBeUndefined();
+    expect(routeIncludeIds(commission)).toEqual([A]);
+  });
 });
 
 describe("escolhas da comissão gravadas nos lançamentos", () => {
@@ -591,7 +625,7 @@ describe("escolhas da comissão gravadas nos lançamentos", () => {
     const at = (recordId: string, commissionId?: string) =>
       routeTargetOf({
         route: commissionId
-          ? commissionRoute({ moves, commissionId, base: factor, ym: DEZ })
+          ? commissionRoute({ moves, block: SOBRE_VENDAS, base: factor, ym: DEZ })
           : factor,
         recordId,
         factorId: "f_v",
@@ -613,6 +647,7 @@ describe("applyRouteChanges — indicador e comissão, cada um no seu", () => {
     factorIds?: string[];
     commissionIds?: string[];
     commissions?: CompCommissionBlock[];
+    extra?: RouteChange["extra"];
   }) => {
     const out = applyRouteChanges({
       factorIds: ["f_v", "f_o"],
@@ -625,11 +660,107 @@ describe("applyRouteChanges — indicador e comissão, cada um no seu", () => {
           to: args.to,
           factorIds: args.factorIds ?? [],
           commissionIds: args.commissionIds ?? [],
+          ...(args.extra ? { extra: args.extra } : {}),
         },
       ],
     });
     return { gravados: Object.fromEntries(out.inputsByMonth), affected: out.affected };
   };
+
+  describe("adicional", () => {
+    const ADICIONAL = {
+      [NOV]: inputs({
+        commissionRoutes: { c_v: { [A]: DEZ } },
+        commissionExtras: { c_v: { [A]: { reason: "Atraso", rate: 5 } } },
+      }),
+    };
+
+    it("guarda destino, motivo e taxa na origem; o indicador não muda", () => {
+      const { gravados, affected } = run({
+        ym: NOV,
+        to: DEZ,
+        commissionIds: ["c_v"],
+        extra: { reason: " Atraso ", rates: { c_v: 5, c_o: 9 } },
+      });
+      expect(gravados).toEqual(ADICIONAL);
+      expect(affected).toEqual([NOV, DEZ]);
+    });
+
+    it("no próprio mês, o destino fica gravado mesmo igual ao do indicador", () => {
+      const { gravados, affected } = run({
+        ym: NOV,
+        to: "here",
+        commissionIds: ["c_v"],
+        extra: {},
+      });
+      expect(gravados).toEqual({
+        [NOV]: inputs({
+          commissionRoutes: { c_v: { [A]: NOV } },
+          commissionExtras: { c_v: { [A]: {} } },
+        }),
+      });
+      expect(affected).toEqual([NOV]);
+    });
+
+    it("trocar só o motivo ou a taxa regrava a origem e recalcula o destino", () => {
+      const { gravados, affected } = run({
+        ym: DEZ,
+        entries: { ...ADICIONAL, [DEZ]: inputs() },
+        to: "here",
+        commissionIds: ["c_v"],
+        extra: { reason: "Outro", rates: { c_v: 5 } },
+      });
+      expect(gravados[NOV].commissionExtras).toEqual({
+        c_v: { [A]: { reason: "Outro", rate: 5 } },
+      });
+      expect(Object.keys(gravados)).toEqual([NOV]);
+      expect(affected).toEqual([DEZ]);
+      const igual = run({
+        ym: DEZ,
+        entries: { ...ADICIONAL, [DEZ]: inputs() },
+        to: "here",
+        commissionIds: ["c_v"],
+        extra: { reason: "Atraso", rates: { c_v: 5 } },
+      });
+      expect(igual).toEqual({ gravados: {}, affected: [] });
+    });
+
+    it("deixar de ser adicional: conta junto; devolvido à origem, some a escolha", () => {
+      const entries = { ...ADICIONAL, [DEZ]: inputs() };
+      const junto = run({ ym: DEZ, entries, to: "here", commissionIds: ["c_v"] });
+      expect(junto.gravados[NOV]).toEqual(inputs({ commissionRoutes: { c_v: { [A]: DEZ } } }));
+      expect(junto.affected).toEqual([DEZ]);
+      const volta = run({ ym: DEZ, entries, to: NOV, commissionIds: ["c_v"] });
+      expect(volta.gravados[NOV]).toEqual(inputs());
+      expect(volta.affected).toEqual([NOV, DEZ]);
+      const fora = run({ ym: DEZ, entries, to: "none", commissionIds: ["c_v"], extra: {} });
+      expect(fora.gravados[NOV].commissionExtras).toBeUndefined();
+    });
+
+    it("mexer só no indicador não desfaz o adicional", () => {
+      const { gravados } = run({
+        ym: DEZ,
+        entries: { ...ADICIONAL, [DEZ]: inputs() },
+        to: "here",
+        factorIds: ["f_v"],
+      });
+      expect(gravados[NOV]).toEqual(
+        inputs({ ...ADICIONAL[NOV], moved: { f_v: { [A]: DEZ } } })
+      );
+    });
+
+    it("comissão que não multiplica cada registro ignora o pedido de adicional", () => {
+      const fixa: CompCommissionBlock = { ...FIXO, id: "c_f", tierBy: "realized" };
+      const { gravados } = run({
+        ym: NOV,
+        to: DEZ,
+        commissionIds: ["c_f"],
+        commissions: [fixa],
+        extra: { reason: "x" },
+      });
+      expect(gravados[NOV]).toEqual(inputs({ commissionRoutes: { c_f: { [A]: DEZ } } }));
+    });
+  });
 
   it("só a comissão: o indicador não ganha escolha nenhuma", () => {
     const { gravados, affected } = run({ ym: NOV, to: DEZ, commissionIds: ["c_v"] });

@@ -1,3 +1,6 @@
+// Versão: 2.5 | Data: 22/12/2026
+// v2.5 (22/12/2026): publicar e recalcular o total passam os ADICIONAIS da
+// comissão (computed.extras) ao computeEntry.
 // Versão: 2.4 | Data: 22/12/2026
 // v2.4 (22/12/2026): em saveRecordRoutes cada registro mexido diz em quais
 // indicadores e em quais COMISSÕES a escolha vale — dá para mudar só o que é
@@ -710,7 +713,8 @@ export async function publishMonth(
       computed.realized ?? {},
       targetsByMember.get(entry.responsible_id) ?? {},
       entry.responsible_id,
-      targetRates
+      targetRates,
+      computed.extras
     );
     if (breakdown.total == null) {
       skipped += 1; // fórmula livre inválida — corrija antes de publicar
@@ -849,7 +853,8 @@ async function deriveTotal(
     computed?.realized ?? {},
     targets.get(opts.responsibleId) ?? {},
     opts.responsibleId,
-    targetRates
+    targetRates,
+    computed?.extras
   );
   return breakdown.total;
 }
